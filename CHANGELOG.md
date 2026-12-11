@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/zirkelc/agent-journal/compare/v0.10.0...v0.10.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **claude-code:** update the mod to the mod API of current Claude Code ([#15](https://github.com/zirkelc/agent-journal/issues/15)) ([7a1844f](https://github.com/zirkelc/agent-journal/commit/7a1844f667d9a3665d8ba4e37402fa3acd2493a8))
+
 ## [0.10.0](https://github.com/zirkelc/agent-journal/compare/v0.9.0...v0.10.0) (2026-11-13)
 
 
