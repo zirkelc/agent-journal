@@ -39,23 +39,18 @@ if (IS_ASK_ON) {
       expect(agent.disallowedTools).toEqual(['Write', 'Edit', 'NotebookEdit', 'Bash']);
     });
 
-    test('the search agent is hidden from the main model and its tools are deferred, matched by their names', async ($, on) => {
+    test('the search agent is hidden from the main model and its tools are deferred', async ($, on) => {
       // Arrange
-      world(on);
-      on('tool.describe', ($, e) => ({ name: e.tool, description: '', isDeferred: false }) as never);
+      const kept = world(on);
       await $.session.start(SESSION);
 
       // Act
       const offer = await $.agent.offer({ agent: AGENT_TYPE, description: '', source: 'plugin' } as never);
-      const tools = await Promise.all(
-        [TOOL_LIST, TOOL_READ].map((name) =>
-          $.tool.describe({ tool: toolName(name), description: 'Reads the journal.' } as never),
-        ),
-      );
 
       // Assert
       expect(offer.isOffered).toBe(false);
-      expect(tools.map((tool) => (tool as { isDeferred: boolean }).isDeferred)).toEqual([true, true]);
+      const deferred = kept.registered.toolSpecs.filter((spec) => [TOOL_LIST, TOOL_READ].includes(spec.name));
+      expect(deferred.map((spec) => spec.isDeferred)).toEqual([true, true]);
     });
 
     test('/agent-journal with a question opens the pane and asks the agent with the recall text', async ($, on) => {

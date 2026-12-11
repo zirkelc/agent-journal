@@ -111,7 +111,7 @@ It finds the agents installed on this machine and prints the steps for each one.
 
 ### Claude
 
-The plugin needs Claude Code 2.1.287 or later, because it is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) that Claude Code loads itself.
+The plugin needs Claude Code 2.1.299 or later, because it is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) that Claude Code loads itself.
 
 Install the plugin:
 

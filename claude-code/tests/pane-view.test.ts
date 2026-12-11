@@ -136,7 +136,9 @@ describe('pane-view', () => {
 
     // Assert
     const header = JSON.stringify(tree);
-    expect(header).toContain('{"type":"Text","props":{"bold":true,"color":"claude"},"children":["✦ AGENT JOURNAL"]}');
+    expect(header).toContain(
+      '{"type":"Text","props":{"weight":"semibold","color":"claude"},"children":["✦ AGENT JOURNAL"]}',
+    );
   });
 
   test('the list shows day rows, then per entry three buttons in one hover group: dim time, project on its color, summary', async ($, on) => {

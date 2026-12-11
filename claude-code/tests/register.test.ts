@@ -46,19 +46,17 @@ describe('register', () => {
 
   test('the tools that read the journal are deferred, and the write tool is in the main model\u2019s prompt', async ($, on) => {
     // Arrange
-    world(on);
-    on('tool.describe', ($, e) => ({ name: e.tool, description: '', isDeferred: false }) as never);
-    await $.session.start(SESSION);
+    const kept = world(on);
 
     // Act
-    const tools = await Promise.all(
-      [TOOL_LIST, TOOL_READ, TOOL_WRITE].map((name) =>
-        $.tool.describe({ tool: toolName(name), description: 'Uses the journal.' } as never),
-      ),
-    );
+    await $.session.start(SESSION);
 
     // Assert
-    expect(tools.map((tool) => (tool as { isDeferred: boolean }).isDeferred)).toEqual([true, true, false]);
+    expect(kept.registered.toolSpecs.map((spec) => [spec.name, spec.isDeferred])).toEqual([
+      [TOOL_LIST, true],
+      [TOOL_READ, true],
+      [TOOL_WRITE, false],
+    ]);
   });
 
   test('the rules for writing the journal go to the main conversation as a marked row of their own, once', async ($, on) => {
@@ -301,6 +299,28 @@ describe('register', () => {
     // Act
     const submitted = $.prompt.submit(typed('first'));
     await kept.clock.settle();
+    await $.prompt.context({ blocks: [] } as never);
+    release();
+    await submitted;
+
+    // Assert
+    expect(kept.prompts).toEqual([{ text: 'first', context: [`${RULES_MARK}\nStanding rules.`] }]);
+    expect(kept.notes).toEqual([]);
+  });
+
+  test('a subagent turn while a prompt with the rules waits to enter adds no second copy', async ($, on) => {
+    // Arrange
+    let release = () => {};
+    const kept = world(on, {
+      context: 'Standing rules.\n',
+      holdSubmit: new Promise<void>((resolve) => (release = resolve)),
+    });
+    await $.session.start(SESSION);
+
+    // Act
+    const submitted = $.prompt.submit(typed('first'));
+    await kept.clock.settle();
+    await $.turn.start({ text: 'Search the journal.', turnId: 'agent-turn-1', agentId: 'agent-1' } as never);
     await $.prompt.context({ blocks: [] } as never);
     release();
     await submitted;

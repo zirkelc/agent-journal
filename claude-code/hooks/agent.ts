@@ -128,10 +128,15 @@ const FILTERS = {
   },
 };
 
-/** The tools that read the journal, as the model reads them. */
+/**
+ * The tools that read the journal, as the model reads them. They take no room
+ * in the main model's prompt: the rules name them, so the model loads them by
+ * name when it is asked about past work.
+ */
 export const TOOL_SPECS: ReadonlyArray<ToolSpec> = [
   {
     name: TOOL_LIST,
+    isDeferred: true,
     description:
       'Lists journal entries, oldest first: one line each with id, project and summary, separated by tabs. With terms, it searches the summaries and the bodies, and each line ends with the body line that matched (empty when the summary matched). A last line says which offset gives the older matches that the limit left out. With by, it lists no entries but counts every match for each value of that field, one line each with the count and the value, and a last line with the total: use it for any count, and never count the lines of a list yourself.',
     inputSchema: {
@@ -156,6 +161,7 @@ export const TOOL_SPECS: ReadonlyArray<ToolSpec> = [
   },
   {
     name: TOOL_READ,
+    isDeferred: true,
     description:
       'Returns journal entries in full, frontmatter and body, separated by a blank line: the latest entry, entries by id, or every entry of a period, oldest first. A period too long for one result gives the summaries of its entries instead, to read by id.',
     inputSchema: {
@@ -199,6 +205,8 @@ export const TOOL_SPECS: ReadonlyArray<ToolSpec> = [
  */
 export const WRITE_SPEC: ToolSpec = {
   name: TOOL_WRITE,
+  /** Writing is what every session does, so the schema stays in the prompt. */
+  isDeferred: false,
   description:
     'Writes one new journal entry for this session and answers with its id. The date, project, directory, host, user, agent and session are filled in.',
   inputSchema: {

@@ -330,9 +330,13 @@ export const register: Register = (on) => {
     return next(block ? { ...e, context: [...(e.context ?? []), block] } : e);
   }).catch(($, e, next) => next(e));
 
-  /** A turn begins with the prompts that were waiting, so the rules a prompt carried are in the conversation now. */
+  /**
+   * A main turn begins with the prompts that were waiting, so the rules a
+   * prompt carried are in the conversation now. A subagent's turn takes no
+   * prompt of the main conversation.
+   */
   on('turn.start', async ($, e, next) => {
-    keeper?.turnStarted();
+    if (e.agentId === undefined) keeper?.turnStarted();
     return next(e);
   });
 
@@ -340,23 +344,15 @@ export const register: Register = (on) => {
   if (IS_ASK_ON) on('agent.offer', { agent: 'agent-journal:search' }, () => ({ isOffered: false }));
 
   /**
-   * The main model may find the tools that read the journal, but they take no
-   * room in its prompt: the rules name them, so it loads them by name when it
-   * is asked about past work. Writing is what every session does, so that
-   * tool's schema stays in the prompt.
-   */
-  on('tool.describe', { tool: /^mcp__agent-journal__(list|read|write)$/ }, async ($, e, next) => ({
-    ...(await next(e)),
-    isDeferred: e.tool !== toolName(TOOL_WRITE),
-  }));
-
-  /**
    * One new entry, for the session as it is now. Only the main conversation
    * writes the journal, so a subagent's call is refused before the CLI runs.
    *
    * The hook answers the call itself, so no permission check runs: only a deny
-   * rule for the tool stops it. Workaround for anthropics/claude-code#104217,
-   * tracked in zirkelc/issues#22. Remove both when the fix is adopted.
+   * rule for the tool stops it. A `tool.run` hook would give the call the
+   * permission flow, but then a headless session or an SDK host that answers no
+   * approvals writes no entries without an allow rule, and nothing says so. The
+   * journal must write on its own, and an entry is one new file in the person's
+   * own journal folder, so the tool has no permission check.
    */
   on('tool.call', { tool: /^mcp__agent-journal__write$/ }, async ($, e, next) => {
     if (e.agentId) return { deny: 'Only the main conversation writes journal entries.' };
@@ -380,7 +376,7 @@ export const register: Register = (on) => {
     return { result: id };
   });
 
-  /** Answered here too, with no permission check: see anthropics/claude-code#104217, tracked in zirkelc/issues#22. */
+  /** Answered here too, with no permission check, for the same reason as the write tool. */
   on('tool.call', { tool: /^mcp__agent-journal__(list|read)$/ }, async ($, e, next) => {
     if (!host) return next(e);
     const input = e as unknown as Record<string, unknown>;
