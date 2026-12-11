@@ -21,7 +21,7 @@
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Agent Journal",
-    "shortDescription": "A journal written by your agent",
+    "shortDescription": "A journal written by your agent. Autonomously.",
     "longDescription": "Codex records its work in a journal as it goes: one small markdown file per milestone, decision or a-ha moment, in a local folder that you choose. Ask about past work and Codex answers from the journal.",
     "developerName": "Chris Cook",
     "category": "Productivity",
@@ -32,8 +32,8 @@
     "websiteURL": "https://github.com/zirkelc/agent-journal",
     "privacyPolicyURL": "https://github.com/zirkelc/agent-journal/blob/main/codex/README.md#what-the-plugin-runs-reads-and-sends",
     "defaultPrompt": [
-      "What did we build last week?",
-      "What did we decide in this project?"
+      "Where did we stop yesterday?",
+      "Why did we build it this way?"
     ],
     "brandColor": "#D97757",
     "composerIcon": "./assets/icon.svg",
