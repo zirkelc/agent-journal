@@ -1,10 +1,11 @@
 /**
- * What the journal tools of Claude Code and Pi share: the limits of a call,
- * the switch that turns the tools off, and how a CLI answer becomes a tool's
- * answer. This file in `shared/lib/` is the one to edit. Each plugin
- * folder carries a copy, because an install copies only the plugin folder and
- * a hooks module may import only files inside it. Pure: no import, so both
- * runtimes load it as it is.
+ * What the journal tools of Claude Code, Codex and Pi share: the limits of a
+ * call, the switch that turns the tools off, the schemas of the tools, the CLI
+ * arguments of a call, and how a CLI answer becomes a tool's answer. This file
+ * in `shared/lib/` is the one to edit. Each plugin folder carries a copy,
+ * because an install copies only the plugin folder and a hooks module may
+ * import only files inside it. It has no import, so every runtime loads it as
+ * it is: Claude Code's, Pi's, and Node, which strips the types.
  */
 
 /** How many lines a query asks for when the caller does not say. */
@@ -122,3 +123,417 @@ export function fitList(stdout: string, stderr: string, offset = 0): string | un
   }
   return [...lines.slice(lines.length - kept), note(kept)].join('\n');
 }
+
+/** The fields that `list` can count its matches by. */
+export const BY_FIELDS = ['project', 'branch', 'date', 'host', 'user', 'agent'] as const;
+export type ByField = (typeof BY_FIELDS)[number];
+
+/** The filters the CLI's query commands take, as the tools and the pane give them. */
+export type Filters = {
+  /** One local year, month or day: `2026`, `2026-10`, `2026-10-07`, `today` or `yesterday`. */
+  date?: string;
+  since?: string;
+  until?: string;
+  project?: string;
+  /** The branch, a glob, and the commit, the start of its hash. `.` is the one checked out where the CLI runs. */
+  branch?: string;
+  commit?: string;
+  /** The directory of the entries and the directories under it. `*` and `?` match within one name of the path. */
+  cwd?: string;
+  /** The machine, the account and the agent or model that wrote the entries, each a glob. */
+  host?: string;
+  user?: string;
+  agent?: string;
+  limit?: number;
+  /** How many of the most recent matches to skip, for the next page. */
+  offset?: number;
+};
+
+/** What `list` looks for: the filters, the search terms, and the field to count the matches by. */
+export type Query = Filters & {
+  /** Each term is a regex that must match one line of the entry. */
+  terms?: ReadonlyArray<string>;
+  /** Whether the terms are plain text rather than regexes. */
+  isFixed?: boolean;
+  by?: ByField;
+};
+
+/** Why a value cannot go to the CLI, as the model or the person reads it. */
+export class InputError extends Error {}
+
+const ID = /^\d{4}-\d{2}-\d{2}T\d{6}Z$/;
+
+/** Whether a string is an entry id, the file name without `.md`. */
+export const isEntryId = (value: string): boolean => ID.test(value);
+
+/**
+ * The CLI parses its own arguments, and a value that starts with `-` would read
+ * as a flag. Nothing a filter or a search needs starts with one.
+ */
+function plain(name: string, value: string): string {
+  const trimmed = value.trim();
+  if (trimmed === '') throw new InputError(`${name} is empty`);
+  if (trimmed.startsWith('-')) throw new InputError(`${name} must not start with "-": ${trimmed}`);
+  return trimmed;
+}
+
+/** The filters that name who and where, which `read` takes for a period as `list` does, in the order the help lists them. */
+const SCOPE_FILTERS = ['project', 'branch', 'commit', 'cwd', 'host', 'user', 'agent'] as const;
+
+/** The flags of the filters that name who and where. */
+function scopeArgs(filters: Filters): Array<string> {
+  return SCOPE_FILTERS.flatMap((name) => {
+    const value = filters[name];
+    return value === undefined ? [] : [`--${name}`, plain(name, value)];
+  });
+}
+
+/**
+ * The filter flags, in the order the help lists them. `project` `.` is the
+ * project of the directory the CLI runs in, so the caller runs it where the
+ * session is.
+ */
+function queryFilterArgs(filters: Filters): Array<string> {
+  const args: Array<string> = [];
+  if (filters.date !== undefined) args.push('--date', plain('date', filters.date));
+  if (filters.since !== undefined) args.push('--since', plain('since', filters.since));
+  if (filters.until !== undefined) args.push('--until', plain('until', filters.until));
+  return [...args, ...scopeArgs(filters)];
+}
+
+/** The offset as the CLI gets it: a whole number, never below 0. A note that names the next offset counts from this one too. */
+export const offsetOf = (filters: Filters): number => Math.max(Math.trunc(filters.offset ?? 0), 0);
+
+/** The page flags: the limit, within the cap, and the offset when there is one. */
+function pageArgs(filters: Filters, maxLimit: number): Array<string> {
+  const args = ['--limit', String(Math.min(Math.max(Math.trunc(filters.limit ?? DEFAULT_LIMIT), 1), maxLimit))];
+  const offset = offsetOf(filters);
+  if (offset > 0) args.push('--offset', String(offset));
+  return args;
+}
+
+/**
+ * `list` with the terms and the filters. The agent's lists stay within the
+ * cap; a pane, which draws only the rows in view, passes a higher one. A
+ * count reads every match, so it takes no page: the CLI refuses a limit or an
+ * offset with `by`.
+ */
+export function listArgs(query: Query, maxLimit = MAX_LIMIT): Array<string> {
+  const terms = (query.terms ?? []).map((term) => plain('term', term));
+  const args = ['list', ...terms, ...(query.isFixed ? ['--fixed'] : []), ...queryFilterArgs(query)];
+  if (query.by === undefined) return [...args, ...pageArgs(query, maxLimit)];
+  if (!BY_FIELDS.includes(query.by)) throw new InputError(`by must be one of ${BY_FIELDS.join(', ')}: ${query.by}`);
+  /** The default offset 0 pages nothing, so a count takes it. */
+  if (query.limit !== undefined || (query.offset !== undefined && query.offset !== 0)) {
+    throw new InputError('by counts every match, so leave out limit and offset');
+  }
+  return [...args, '--by', query.by];
+}
+
+/**
+ * `read` for `latest`, one or more entry ids (each whole or a prefix that
+ * matches one entry), or one period. Only a period takes the filters and a
+ * page: the CLI refuses them with anything else, so they are left out there.
+ */
+export function readArgs(which: ReadonlyArray<string>, filters: Filters = {}): Array<string> {
+  if (which.length === 0) {
+    throw new InputError(
+      'which is missing. The read tool takes which, a list: ["latest"], one or more entry ids, or one period such as ["2026-10"]. A period also takes project, branch, commit, cwd, host, user, agent, limit and offset.',
+    );
+  }
+  const args = ['read', ...which.map((item) => plain('which', item))];
+  if (which.length !== 1 || !isPeriod(which[0]!)) return args;
+  args.push(...scopeArgs(filters));
+  if (filters.limit !== undefined) args.push('--limit', String(Math.max(Math.trunc(filters.limit), 1)));
+  const offset = offsetOf(filters);
+  if (offset > 0) args.push('--offset', String(offset));
+  return args;
+}
+
+/** The session that a call of `context` or `write` is for. */
+export type Session = {
+  /** Where the session works, which gives the project, the branch and the commit. */
+  cwd: string;
+  sessionId?: string;
+  /** The agent and its model, as `name/model`. */
+  agent?: string;
+};
+
+/** The flags that name a session to `context` and `write`: where it works, its id, and the agent and model in it. */
+export function sessionArgs(session: Session): Array<string> {
+  const args = ['--cwd', session.cwd];
+  if (session.sessionId) args.push('--session-id', session.sessionId);
+  if (session.agent) args.push('--agent', session.agent);
+  return args;
+}
+
+/**
+ * `write` of one entry from its summary and body, for the session that writes
+ * it. The CLI sets the date, the id and the project of the directory itself.
+ * It does not sync: the caller does that on its own, so a push never holds up
+ * the write.
+ */
+export function writeArgs(input: { summary: string; body: string; session: Session }): Array<string> {
+  const line = input.summary.trim();
+  const problem = summaryProblem(line);
+  if (problem) throw new InputError(problem);
+  return ['write', `--summary=${line}`, `--body=${input.body.trim()}`, ...sessionArgs(input.session), '--no-sync'];
+}
+
+/** The id of the entry `write` made, from the path it prints. */
+export function writtenIdOf(stdout: string): string | undefined {
+  const name = stdout.trim().split('\n').at(-1)?.split('/').pop() ?? '';
+  const id = name.replace(/\.md$/, '');
+  return ID.test(id) ? id : undefined;
+}
+
+/**
+ * A list of strings from a tool's input. A model sometimes gives a list as one
+ * string, or as the JSON text of a list, so both count as the list.
+ */
+export function stringsOf(value: unknown): Array<string> {
+  let items: unknown = value;
+  if (typeof value === 'string' && value.trim().startsWith('[')) {
+    try {
+      items = JSON.parse(value);
+    } catch {
+      items = [value];
+    }
+  }
+  const list = Array.isArray(items) ? items : typeof items === 'string' ? [items] : [];
+  return list
+    .filter((item) => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+}
+
+/** A tool's input as the query of `list` or the filters of `read`: only the values of the right type count. */
+export function queryOf(input: Record<string, unknown>): Query {
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+  const number = (value: unknown) => (typeof value === 'number' ? value : undefined);
+  return {
+    terms: stringsOf(input.terms),
+    isFixed: input.fixed === true,
+    date: text(input.date),
+    since: text(input.since),
+    until: text(input.until),
+    project: text(input.project),
+    branch: text(input.branch),
+    commit: text(input.commit),
+    cwd: text(input.cwd),
+    host: text(input.host),
+    user: text(input.user),
+    agent: text(input.agent),
+    limit: number(input.limit),
+    offset: number(input.offset),
+    /** Checked against the fields where the arguments are made. */
+    by: input.by === undefined || input.by === null ? undefined : (String(input.by) as ByField),
+  };
+}
+
+/** One run of the CLI, as a tool sees it. */
+export type CliRun = { exitCode: number; stdout: string; stderr: string };
+
+/** Runs the CLI with these arguments where the session works. */
+export type RunCli = (args: Array<string>) => Promise<CliRun>;
+
+/** Why a CLI run failed, as the model reads it: the first line of its error, or its exit code. */
+export const failureOf = (run: CliRun): string =>
+  run.stderr.trim().split('\n')[0] || `agent-journal exited with ${run.exitCode}`;
+
+/** A CLI run that failed, which a tool gives back as an error. */
+export class CliError extends Error {}
+
+/**
+ * The answer of the list tool. A cut list also gets the counts of the same
+ * filters by day, for the note on what the cut left out. Throws an InputError
+ * for an input the CLI cannot take, and a CliError for a run that failed.
+ */
+export async function listAnswer(input: { query: Query; run: RunCli }): Promise<string> {
+  const { query, run } = input;
+  const ran = await run(listArgs(query));
+  if (ran.exitCode !== 0) throw new CliError(failureOf(ran));
+  if (query.by) return capped(withNote(ran.stdout, ran.stderr));
+  const text = fitList(ran.stdout, ran.stderr, offsetOf(query)) ?? withNote(ran.stdout, ran.stderr);
+  if (!isCut(text)) return capped(text || 'No entries match.');
+  const counted = await run(listArgs({ ...query, limit: undefined, offset: undefined, by: 'date' }));
+  return capped(counted.exitCode === 0 ? withOlder(text, counted.stdout) : text);
+}
+
+/**
+ * The answer of the read tool. Exit 1 is an answer, not a failure: nothing
+ * matches, or an id prefix matches several entries, whose ids the model needs
+ * to read the one it means. Cut text would lose the last entries without a
+ * word, so a period too long for one result gives the summaries of the same
+ * page instead.
+ */
+export async function readAnswer(input: {
+  which: ReadonlyArray<string>;
+  filters: Filters;
+  run: RunCli;
+}): Promise<string> {
+  const { which, filters, run } = input;
+  const ran = await run(readArgs(which, filters));
+  if (ran.exitCode === 1) return capped(ran.stderr.trim() || 'No entries match.');
+  if (ran.exitCode !== 0) throw new CliError(failureOf(ran));
+  const text = withNote(ran.stdout, ran.stderr);
+  const period = which.length === 1 && isPeriod(which[0]!) ? which[0]!.trim() : undefined;
+  if (!period || text.length <= MAX_OUTPUT) return capped(text);
+  const { project, branch, commit, cwd, host, user, agent, limit, offset } = filters;
+  const scope = { date: period, project, branch, commit, cwd, host, user, agent };
+  const listed = await run(listArgs({ ...scope, limit: limit ?? MAX_LIMIT, offset }));
+  if (listed.exitCode !== 0) return capped(text);
+  const cut = fitList(listed.stdout, listed.stderr, offsetOf(filters)) ?? withNote(listed.stdout, listed.stderr);
+  const counted = isCut(cut) ? await run(listArgs({ ...scope, by: 'date' })) : undefined;
+  const summaries = counted?.exitCode === 0 ? withOlder(cut, counted.stdout) : cut;
+  return capped(
+    `The entries of ${period} are ${text.length} characters, more than one result holds. Their summaries follow; read the ones you need by id.\n${summaries}`,
+  );
+}
+
+/** The schemas of the filters, as the tools give them to the model. */
+const FILTER_SCHEMAS = {
+  date: {
+    type: 'string',
+    description: 'One local year, month or day: 2026, 2026-01, 2026-01-11, today or yesterday.',
+  },
+  since: {
+    type: 'string',
+    description:
+      'From this local day or time on: a day (2026-01-11), today, a number of days back (7d), or a time with an offset.',
+  },
+  until: {
+    type: 'string',
+    description: 'Up to and including this local day or time, in the same forms as since.',
+  },
+  project: {
+    type: 'string',
+    description: 'Only entries filed under this project. "." is the current project.',
+  },
+  branch: {
+    type: 'string',
+    description:
+      'Only entries written on this branch (fix-retry). "." is the current branch. * and ? work as in a shell glob.',
+  },
+  commit: {
+    type: 'string',
+    description:
+      'Only entries written at this commit: its hash, or the start of one (3f2a9c1). "." is the current commit.',
+  },
+  cwd: {
+    type: 'string',
+    description:
+      'Only entries from this directory (~/Developer/my-lib) and the directories under it. * and ? match within one name of the path.',
+  },
+  host: {
+    type: 'string',
+    description: 'Only entries written on this machine (my-laptop). * and ? work as in a shell glob.',
+  },
+  user: {
+    type: 'string',
+    description: 'Only entries written by this account (me). * and ? work as in a shell glob.',
+  },
+  agent: {
+    type: 'string',
+    description:
+      'Only entries of one agent (claude), of one model (claude-opus-5-5), or of both (claude/claude-opus-5-5). * and ? work as in a shell glob.',
+  },
+  limit: {
+    type: 'integer',
+    minimum: 1,
+    maximum: MAX_LIMIT,
+    description: `How many of the most recent matches to give. Default ${DEFAULT_LIMIT}, at most ${MAX_LIMIT}.`,
+  },
+  offset: {
+    type: 'integer',
+    minimum: 0,
+    description: 'Skip this many of the most recent matches first, for the next page.',
+  },
+};
+
+/** The list tool, without its name, which each harness gives. */
+export const LIST_TOOL = {
+  description:
+    'Lists journal entries, oldest first: one line each with id, project and summary, separated by tabs. With terms, it searches the summaries and the bodies, and each line ends with the body line that matched (empty when the summary matched). A last line says which offset gives the older matches that the limit left out. With by, it lists no entries but counts every match for each value of that field, one line each with the count and the value, and a last line with the total: use it for any count, and never count the lines of a list yourself.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      terms: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Search terms. Each is an extended regex, as grep -E reads it, matched within one line and ignoring case. An entry must match every term: ["gif|vhs"] finds either word, ["codex", "trust"] finds both.',
+      },
+      fixed: { type: 'boolean', description: 'Read the terms as plain text, not as a regex.' },
+      ...FILTER_SCHEMAS,
+      by: {
+        type: 'string',
+        enum: [...BY_FIELDS],
+        description:
+          'Count the matches for each value of this field instead of listing them: project, branch, date (the local day), host, user or agent. Every match counts, so it takes no limit or offset.',
+      },
+    },
+  },
+};
+
+/** The read tool, without its name. */
+export const READ_TOOL = {
+  description:
+    'Returns journal entries in full, frontmatter and body, separated by a blank line: the latest entry, entries by id, or every entry of a period, oldest first. A period too long for one result gives the summaries of its entries instead, to read by id.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      which: {
+        type: 'array',
+        items: { type: 'string' },
+        minItems: 1,
+        description:
+          'One of: ["latest"]; one or more entry ids, each whole or a prefix that matches one entry; or one local period: ["today"], ["yesterday"], ["2026"], ["2026-10"] or ["2026-10-22"].',
+      },
+      project: FILTER_SCHEMAS.project,
+      branch: FILTER_SCHEMAS.branch,
+      commit: FILTER_SCHEMAS.commit,
+      cwd: FILTER_SCHEMAS.cwd,
+      host: FILTER_SCHEMAS.host,
+      user: FILTER_SCHEMAS.user,
+      agent: FILTER_SCHEMAS.agent,
+      limit: {
+        type: 'integer',
+        minimum: 1,
+        description:
+          'For a period: only the most recent entries, this many. Without it, a period gives all its entries.',
+      },
+      offset: {
+        type: 'integer',
+        minimum: 0,
+        description: 'For a period: skip this many of the most recent entries first, for the next page.',
+      },
+    },
+    required: ['which'],
+  },
+};
+
+/**
+ * The write tool, without its name. It takes only what the model knows: the
+ * date, the project, the directory, the host, the user and the session come
+ * from the CLI and the session.
+ */
+export const WRITE_TOOL = {
+  description:
+    'Writes one new journal entry for this session and answers with its id. The date, project, directory, host, user, agent and session are filled in.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      summary: {
+        type: 'string',
+        description:
+          'One line, at most 200 characters, without double quotes: what happened and what it means, never a topic tag.',
+      },
+      body: {
+        type: 'string',
+        description: 'Markdown: what was decided, what was rejected and why, what is still open.',
+      },
+    },
+    required: ['summary', 'body'],
+  },
+};

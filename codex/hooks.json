@@ -12,6 +12,17 @@
           }
         ]
       }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${PLUGIN_ROOT}/session-end.sh",
+            "timeout": 3
+          }
+        ]
+      }
     ]
   }
 }

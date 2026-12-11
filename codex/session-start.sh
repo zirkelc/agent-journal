@@ -38,6 +38,22 @@ payload=$(cat)
 
 . "$PLUGIN_ROOT/hook-json.sh"
 
+# The rules for the journal's tools only when the MCP server can start: it
+# needs a Node that strips types, and the switch must not turn the tools off.
+# Otherwise the rules for files, which the model writes and reads itself.
+# Codex starts the server in the plugin root, and a Node shim (pnpm, volta)
+# picks the version of the directory it runs in, so the check runs there too.
+tools=
+case $(printf '%s' "${AGENT_JOURNAL_TOOLS:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]') in
+  off | 0 | false) ;;
+  *)
+    if [ -r "$PLUGIN_ROOT/node.sh" ]; then
+      . "$PLUGIN_ROOT/node.sh"
+      (cd "$PLUGIN_ROOT" && journal_find_node) && tools=mcp__agent_journal__
+    fi
+    ;;
+esac
+
 journal_read_payload <<EOF
 $payload
 EOF
@@ -51,7 +67,8 @@ EOF
 out=$("$PLUGIN_ROOT/scripts/agent-journal" context \
   --cwd "$cwd" \
   --session-id "$session_id" \
-  --agent "$(journal_agent codex)" 2>/dev/null) || exit 0
+  --agent "$(journal_agent codex)" \
+  ${tools:+--tools "$tools"} 2>/dev/null) || exit 0
 [ -n "$out" ] || exit 0
 
 printf '%s\n' "$out" | journal_emit_context

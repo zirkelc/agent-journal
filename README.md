@@ -156,22 +156,13 @@ codex plugin marketplace add zirkelc/agent-journal
 codex plugin add agent-journal@zirkelc
 ```
 
-Codex reviews a hook before it runs it, so one step is left. Start Codex, run `/hooks`, and trust `agent-journal`. Until you do, Codex skips the hook and shows no message.
+Codex reviews a hook before it runs it, so one step is left. Start Codex, run `/hooks`, and trust the two hooks of `agent-journal`. Until you do, Codex skips them and shows no message. Codex asks again after each update of the plugin.
 
-Then open a new session and ask Codex to write a journal entry. By default, it writes to the directory `~/agent-journal/`.
+Then open a new session and ask Codex to write a journal entry. By default, it writes to the directory `~/agent-journal/`. In Codex, the model reads and writes the journal with three tools of the plugin's MCP server (`list`, `read` and `write`), which need Node 22.18 or later. The plugin works in the Codex CLI, the desktop app and the IDE extension.
 
-#### Permissions
+Codex does not run the plugin's MCP server in its sandbox, so the journal directory needs no writable root, and Codex asks for no approval before a call of the tools.
 
-Codex grants write access by path rather than by tool, so the journal directory has to be a writable root. Add to `~/.codex/config.toml`:
-
-```toml
-sandbox_mode = "workspace-write"
-
-[sandbox_workspace_write]
-writable_roots = ["/Users/you/agent-journal"]
-```
-
-Use the full path rather than `~`. `writable_roots` only applies in `workspace-write` mode; in `read-only` every entry stops to ask, and in `danger-full-access` nothing is restricted and this is unnecessary.
+For more information on the tools and hooks, the setup without Node, and what the plugin runs, reads and sends, see the [Codex plugin README](codex/README.md).
 
 ### Pi
 
@@ -258,9 +249,9 @@ When sync is on, `aj sync` runs:
 
 - in Claude Code, when the session starts, after each entry, and when the session ends ([more](claude-code/README.md#git-sync)).
 - in Pi, when the session starts, after each entry, and when the session ends ([more](pi/README.md#git-sync)).
-- in Codex, when the session starts.
+- in Codex, when the session starts, after each entry, and when the session ends ([more](codex/README.md#git-sync)).
 - after `aj write`.
-- when you run `aj sync` yourself, for example for entries that Codex wrote.
+- when you run `aj sync` yourself.
 
 Each sync commits every file in the journal folder. The commit names a single new entry by its ID and summary. Then it pulls the commits that this machine does not have (from your other machines, or a README you created the repository with) and rebases onto them. It does this also when there is nothing to push, so a machine that only reads the journal also gets the new entries. The sync at the end of a session does not pull first (`aj sync --no-pull`), so the exit does not wait for it; the next session pulls when it starts. Entries have unique file names, so the rebase does not conflict. Then it pushes the current branch. If the pull or the push fails (no network, no credentials), the commit stays, and the next sync tries again. A sync commits nothing on a detached HEAD or while a merge, rebase or bisect is open.
 

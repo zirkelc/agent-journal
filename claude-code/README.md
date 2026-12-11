@@ -102,7 +102,7 @@ When sync is on (see [Git sync](../README.md#git-sync) for the setup), the plugi
   The script uses standard shell tools (such as `awk`, `grep` and `ls`) and `git`. It runs `git rev-parse` to find the project of a directory.
 
 - **Reads.** The plugin reads the conversation only to find out whether the journal rules are already in it. It looks for the mark that starts the rules and reads nothing else from the messages. Through the script, it reads `~/.config/agent-journal/config` and the journal folder. It also looks up the plugin's own folder to find the script.
-- **Sends.** The plugin sends no text from the conversation anywhere. The rules go into your own session, as a hidden message or as context of your prompt. Entries leave your machine only through git sync, to the remote that you set. Git sync is off until you turn it on.
+- **Sends.** The plugin sends no text from the conversation anywhere. The rules go into your own session, as a hidden message or as context of your prompt.
 - **Hooks.** The plugin adds the rules to a prompt's context when the conversation does not have them. It watches calls of the Write tool that write into the journal folder, to refresh the pane and to start a sync. It does not change those calls.
 - **Tools.** The plugin gives the model the three tools in [Tools](#tools), and it answers their calls itself: it runs `scripts/agent-journal` with `write`, `list` or `read` and gives back the output. It answers no other tool.
 - **Agents.** The plugin starts no agent in this version. It has the code for a search agent, but that agent is off. If it were on, the agent would get only your question and the `list` and `read` tools. It could not write, edit or run commands.

@@ -7,10 +7,9 @@
 # templates. The files in `shared/` are the ones to edit. The copies are
 # generated from them and committed, because an install takes them from git.
 #
-# `shared/lib/` holds the TypeScript that the journal tools of Claude Code and Pi
-# share, so only those two plugin folders get it. A Claude Code hooks module may
-# import only files inside its plugin folder, and a symlink out of it does not
-# count, so these are real copies too.
+# `shared/lib/` holds the TypeScript that the journal tools of every plugin
+# share. A Claude Code hooks module may import only files inside its plugin
+# folder, and a symlink out of it does not count, so these are real copies too.
 #
 # The copies come from the index, not from the working tree, so a commit holds
 # the copies of exactly the files it commits. A shared file that is changed but
@@ -25,10 +24,7 @@ plugins='claude-code codex pi'
 
 # The shared items of one plugin folder.
 items_of() {
-  case $1 in
-    claude-code | pi) printf 'shared/bin shared/templates shared/lib LICENSE' ;;
-    *) printf 'shared/bin shared/templates LICENSE' ;;
-  esac
+  printf 'shared/bin shared/templates shared/lib LICENSE'
 }
 
 # Where a shared file goes in a plugin folder. The CLI goes to `scripts/`,

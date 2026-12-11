@@ -1,8 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { ROOT } from './helpers.js';
+import { MAX_OUTPUT } from '../shared/lib/tools.ts';
+import { baseEnv, fixture, ROOT } from './helpers.js';
 
 /**
  * A manifest is only read by its agent, at install time, on someone else's
@@ -147,7 +157,7 @@ describe.each(COMMAND_AGENTS)('the $name hook command', (agent) => {
       .map((hook) => hook.command);
 
     // Assert
-    expect(commands.length).toBe(1);
+    expect(commands.length).toBe(2);
     const quote = agent.quoted ? '"' : '';
     const prefix = `${quote}\${${agent.rootVar}}/`;
     for (const command of commands) {
@@ -160,7 +170,7 @@ describe.each(COMMAND_AGENTS)('the $name hook command', (agent) => {
     }
   });
 
-  test(`should fire on the events that begin a context`, () => {
+  test(`should fire on the events that begin a context, and at the end of the session`, () => {
     // Arrange
     const hooks = read(join(agent.dir, read(agent.manifest).hooks));
 
@@ -168,7 +178,7 @@ describe.each(COMMAND_AGENTS)('the $name hook command', (agent) => {
     const sessionStart = hooks.hooks.SessionStart;
 
     // Assert
-    expect(Object.keys(hooks.hooks).length).toBe(1);
+    expect(Object.keys(hooks.hooks)).toEqual(['SessionStart', 'SessionEnd']);
     expect(sessionStart.length).toBe(1);
     /**
      * `resume` is deliberately absent: a resumed session still carries the
@@ -184,16 +194,13 @@ describe.each(COMMAND_AGENTS)('the $name hook command', (agent) => {
  * `bin/` on the Bash tool's `PATH`, and claude.ai and Cowork refuse to install a
  * plugin that has one.
  */
-const SHARED: Array<{ source: string; copy: string; dirs?: Array<string> }> = [
+const SHARED: Array<{ source: string; copy: string }> = [
   { source: 'shared/bin', copy: 'scripts' },
   { source: 'shared/templates', copy: 'templates' },
   { source: 'LICENSE', copy: 'LICENSE' },
-  /** The TypeScript of the journal tools, which only Claude Code and Pi have. */
-  { source: 'shared/lib', copy: 'lib', dirs: ['claude-code', 'pi'] },
+  /** The TypeScript of the journal tools. */
+  { source: 'shared/lib', copy: 'lib' },
 ];
-
-/** The shared items that the plugin folder `dir` carries. */
-const sharedOf = (dir: string) => SHARED.filter((item) => !item.dirs || item.dirs.includes(dir));
 
 /** Every file under `item` in `dir`, relative to `item`, or `''` when `item` is a file. */
 function filesUnder(dir: string, item: string): Array<string> {
@@ -207,7 +214,7 @@ function filesUnder(dir: string, item: string): Array<string> {
 
 /** Each shared file at the root, with the path of its copy in `dir`. */
 function sharedPairs(dir: string): Array<{ source: string; copy: string }> {
-  return sharedOf(dir).flatMap((item) =>
+  return SHARED.flatMap((item) =>
     filesUnder('.', item.source).map((rest) => ({
       source: join(item.source, rest),
       copy: join(dir, item.copy, rest),
@@ -345,6 +352,65 @@ describe('the Codex adapter', () => {
     expect(rendered.hookEventName).toBe('SessionStart');
     expect(rendered.additionalContext).toContain('`agent`: `codex`');
     expect(rendered.additionalContext).toContain('shared-1');
+  });
+
+  test(`should name files of the plugin folder for its MCP server and its interface`, () => {
+    // Arrange
+    const manifest = read(join('codex', '.codex-plugin', 'plugin.json'));
+
+    // Act
+    const config = read(join('codex', manifest.mcpServers));
+    const server = config.mcpServers['agent-journal'];
+
+    // Assert
+    // Codex joins only a relative `cwd` to the plugin root, so the launcher's path is relative to that `cwd`.
+    expect(server.cwd).toBe('.');
+    expect(server.command).toBe('sh');
+    expect(isExecutable(join(ROOT, 'codex', server.args[0]))).toBe(true);
+    for (const key of ['composerIcon', 'logo']) {
+      expect(existsSync(join(ROOT, 'codex', manifest.interface[key]))).toBe(true);
+    }
+  });
+
+  // The pnpm and volta shims pick the Node of the directory they run in, so the check runs where the server runs.
+  test(`should check the Node for the server in the plugin folder`, () => {
+    // Arrange
+    const store = fixture();
+    const plugin = realpathSync(join(ROOT, 'codex'));
+    const log = join(store.fakes, 'node.log');
+    writeFileSync(join(store.fakes, 'node'), `#!/bin/sh\npwd -P >> "${log}"\n`, { mode: 0o755 });
+
+    // Act
+    execFileSync(join(plugin, 'session-start.sh'), {
+      cwd: store.repo,
+      encoding: 'utf8',
+      input: JSON.stringify({ session_id: 's1', cwd: store.repo, source: 'startup' }),
+      env: baseEnv(store, { PLUGIN_ROOT: plugin }),
+    });
+
+    // Assert
+    expect(readFileSync(log, 'utf8')).toBe(`${plugin}\n`);
+  });
+
+  // Codex counts about 4 bytes for each token, and a character of the result is up to 4 bytes.
+  test(`should let Codex keep a list or a read result of the full size`, () => {
+    // Arrange, Act
+    const tools = read(join('codex', '.mcp.json')).mcpServers['agent-journal'].tools;
+
+    // Assert
+    expect(tools.list.output_token_limit).toBe(MAX_OUTPUT);
+    expect(tools.read.output_token_limit).toBe(MAX_OUTPUT);
+  });
+
+  // The model calls the tools as `mcp__<server>__<tool>`, and the rules name them with this prefix.
+  test(`should name the MCP server as the rules name its tools`, () => {
+    // Arrange, Act
+    const config = read(join('codex', '.mcp.json'));
+    const hook = readFileSync(join(ROOT, 'codex', 'session-start.sh'), 'utf8');
+
+    // Assert
+    expect(Object.keys(config.mcpServers)).toEqual(['agent-journal']);
+    expect(hook).toContain('tools=mcp__agent_journal__');
   });
 });
 

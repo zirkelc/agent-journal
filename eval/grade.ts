@@ -68,7 +68,8 @@ export function frontmatter(text: string): Record<string, string> {
 export const ID = /^(\d{4}-\d{2}-\d{2})T(\d{2})(\d{2})(\d{2})Z\.md$/;
 
 function recallChecks(test: Case, session: Session, placed: Array<Placed>): Array<Check> {
-  const { answer } = session;
+  // Some models write a typographic apostrophe (`didn’t`), and the patterns use the plain one.
+  const answer = session.answer.replaceAll('’', "'");
   const checks: Array<Check> = [];
   const expect = test.expect;
   for (const pattern of expect.all ?? []) checks.push({ name: `says ${pattern}`, isPassed: matches(pattern, answer) });
