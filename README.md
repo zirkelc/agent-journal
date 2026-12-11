@@ -13,7 +13,7 @@
 Working with agents is fast-paced: you work on multiple projects in parallel, make decisions on every turn, generate ideas and build new things.
 Your agents do the work, then disappear. A week later you cannot answer simple questions:
 
-- What did we do last week?
+- Where did we stop yesterday?
 - Why did we build it this way?
 - What did we try that did not work?
 
