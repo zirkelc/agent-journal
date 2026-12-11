@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.2](https://github.com/zirkelc/agent-journal/compare/v0.11.1...v0.11.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **codex:** name both hooks in the hooks list of Codex ([#21](https://github.com/zirkelc/agent-journal/issues/21)) ([e286e1d](https://github.com/zirkelc/agent-journal/commit/e286e1d6704477e5e396db73bd4f7817e49073e8))
+
 ## [0.11.1](https://github.com/zirkelc/agent-journal/compare/v0.11.0...v0.11.1) (2026-12-11)
 
 
