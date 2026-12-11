@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "${PLUGIN_ROOT}/session-start.sh",
-            "statusMessage": "Reading the journal instruction",
+            "statusMessage": "Loading the journal rules and starting the sync",
             "timeout": 10
           }
         ]
@@ -19,6 +19,7 @@
           {
             "type": "command",
             "command": "${PLUGIN_ROOT}/session-end.sh",
+            "statusMessage": "Starting the journal sync",
             "timeout": 3
           }
         ]
