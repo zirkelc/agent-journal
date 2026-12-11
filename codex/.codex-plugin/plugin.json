@@ -1,6 +1,6 @@
 {
   "name": "agent-journal",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "A journal written by your agent, autonomously. One small markdown file per milestone, written as the work happens, in a format built to be scanned with grep and ls.",
   "author": {
     "name": "Chris Cook",
@@ -9,7 +9,14 @@
   "homepage": "https://github.com/zirkelc/agent-journal",
   "repository": "https://github.com/zirkelc/agent-journal",
   "license": "MIT",
-  "keywords": ["journal", "diary", "memory", "context", "recall", "sessions"],
+  "keywords": [
+    "journal",
+    "diary",
+    "memory",
+    "context",
+    "recall",
+    "sessions"
+  ],
   "hooks": "./hooks.json",
   "mcpServers": "./.mcp.json",
   "interface": {
@@ -18,10 +25,16 @@
     "longDescription": "Codex records its work in a journal as it goes: one small markdown file per milestone, decision or a-ha moment, in a local folder that you choose. Ask about past work and Codex answers from the journal.",
     "developerName": "Chris Cook",
     "category": "Productivity",
-    "capabilities": ["Read", "Write"],
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
     "websiteURL": "https://github.com/zirkelc/agent-journal",
     "privacyPolicyURL": "https://github.com/zirkelc/agent-journal/blob/main/codex/README.md#what-the-plugin-runs-reads-and-sends",
-    "defaultPrompt": ["What did we build last week?", "What did we decide in this project?"],
+    "defaultPrompt": [
+      "What did we build last week?",
+      "What did we decide in this project?"
+    ],
     "brandColor": "#D97757",
     "composerIcon": "./assets/icon.svg",
     "logo": "./assets/icon.svg"
