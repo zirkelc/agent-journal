@@ -43,12 +43,10 @@ function expected(mode: Mode, rule: Rule): Outcome {
 
 /**
  * The mod answers the write tool's calls itself, so no permission check runs
- * and the entry is written in every cell where the tool is offered. The cells
- * where that differs from the normal check are marked to fail, so the suite
- * stays green now and fails as soon as Claude Code runs the check.
- *
- * Workaround for anthropics/claude-code#104217, tracked in zirkelc/issues#22.
- * Remove both when the fix is adopted.
+ * and the entry is written in every cell where the tool is offered. This is by
+ * design: the write hook in the mod says why. The cells where that differs from
+ * the normal check are marked to fail, so the suite fails if Claude Code starts
+ * to run the check on a call that a mod answers.
  */
 const isBrokenByCore = (mode: Mode, rule: Rule): boolean => expected(mode, rule) === Outcomes.REFUSED;
 

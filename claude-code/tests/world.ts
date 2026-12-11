@@ -57,8 +57,14 @@ export function world(on: On, script: Script = {}) {
   const runs: Array<Args<'process.run'>> = [];
   const opened: Array<Args<'ui.open'>> = [];
   const spawned: Array<unknown> = [];
-  const registered: { tools: Array<string>; agents: Array<Args<'agent.register'>>; commands: Array<string> } = {
+  const registered: {
+    tools: Array<string>;
+    toolSpecs: Array<Args<'tool.register'>>;
+    agents: Array<Args<'agent.register'>>;
+    commands: Array<string>;
+  } = {
     tools: [],
+    toolSpecs: [],
     agents: [],
     commands: [],
   };
@@ -79,7 +85,11 @@ export function world(on: On, script: Script = {}) {
     return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: landsAt !== e.path, realPath: landsAt } } as never;
   });
   on('command.register', ($, e) => (registered.commands.push(e.name), { value: { command: e.name } }));
-  on('tool.register', ($, e) => (registered.tools.push(e.name), { value: { tool: toolName(e.name) } }));
+  on('tool.register', ($, e) => {
+    registered.tools.push(e.name);
+    registered.toolSpecs.push(e);
+    return { value: { tool: toolName(e.name) } };
+  });
   /** The tool of each permission check, in order: in auto mode, a check can go to the classifier. */
   const checks: Array<string> = [];
   /**

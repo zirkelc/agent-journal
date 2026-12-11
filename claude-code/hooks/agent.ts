@@ -69,11 +69,15 @@ export function questionPrompt(
   return parts.join('\n');
 }
 
-/** The tools that read the journal, as the model reads them. */
+/**
+ * The tools that read the journal, as the model reads them. They take no room
+ * in the main model's prompt: the rules name them, so the model loads them by
+ * name when it is asked about past work.
+ */
 export const TOOL_SPECS: ReadonlyArray<ToolSpec> = [
-  { name: TOOL_LIST, ...LIST_TOOL },
-  { name: TOOL_READ, ...READ_TOOL },
+  { name: TOOL_LIST, ...LIST_TOOL, isDeferred: true },
+  { name: TOOL_READ, ...READ_TOOL, isDeferred: true },
 ];
 
-/** The tool the main conversation writes an entry with. */
-export const WRITE_SPEC: ToolSpec = { name: TOOL_WRITE, ...WRITE_TOOL };
+/** The tool the main conversation writes an entry with. Writing is what every session does, so the schema stays in the prompt. */
+export const WRITE_SPEC: ToolSpec = { name: TOOL_WRITE, ...WRITE_TOOL, isDeferred: false };
