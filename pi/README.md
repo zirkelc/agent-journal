@@ -51,6 +51,6 @@ When sync is on (see [Git sync](https://github.com/zirkelc/agent-journal#git-syn
 
 - **Programs.** The extension runs one program, its own [`scripts/agent-journal`](https://github.com/zirkelc/agent-journal/blob/main/pi/scripts/agent-journal). This is a readable POSIX shell script, not a compiled program. The extension finds it in its own package and never runs an `agent-journal` from your `PATH`. The script uses standard shell tools (such as `awk`, `grep` and `ls`) and `git`. For git sync, it runs `git add`, `git commit`, `git pull --rebase` and `git push` with your own git setup (your SSH key or your credential helper), and never asks for a password.
 - **Reads.** The extension does not read the conversation. It reads the session ID, the working directory and the model ID from Pi. Through the script, it reads `~/.config/agent-journal/config` and the journal folder.
-- **Sends.** The extension sends no text from the conversation anywhere. The rules go into your own session's system prompt. Entries leave your machine only through git sync, to the remote that you set. Git sync is off until you turn it on.
+- **Sends.** The extension sends no text from the conversation anywhere. The rules go into your own session's system prompt.
 - **Hooks.** The extension watches no tool call and changes no tool result.
 - **Tools and commands.** The extension registers the three journal tools and no command. A tool gets only the parameters that the model gives it.

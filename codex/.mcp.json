@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "agent-journal": {
+      "command": "sh",
+      "args": ["./mcp/launch.sh"],
+      "cwd": ".",
+      "env_vars": ["HOME", "PATH", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK", "AGENT_JOURNAL_TOOLS"],
+      "startup_timeout_sec": 10,
+      "tool_timeout_sec": 30,
+      "omit_tools_from": ["deferred"],
+      "tools": {
+        "list": { "output_token_limit": 40000 },
+        "read": { "output_token_limit": 40000 }
+      }
+    }
+  }
+}

@@ -2,10 +2,10 @@
 
 This eval compares two ways for an agent to use the journal:
 
-- **tools**: the agent writes and reads the journal with the journal's own tools (in Pi `agent_journal_write`, `agent_journal_list` and `agent_journal_read`, in Claude Code `write`, `list` and `read` of the plugin).
+- **tools**: the agent writes and reads the journal with the journal's own tools (in Pi `agent_journal_write`, `agent_journal_list` and `agent_journal_read`, in Claude Code and Codex `write`, `list` and `read` of the plugin).
 - **files**: the agent writes each entry as a file and reads the journal with its usual tools, such as `ls`, `grep`, `cat` and a file read.
 
-The dataset and the grader do not depend on an agent. A runner for one agent starts the sessions and gives the grader what each session left behind. The Pi runner is in [`pi/`](pi/), the Claude Code runner in [`claude-code/`](claude-code/), and what both share in [`runner.ts`](runner.ts).
+The dataset and the grader do not depend on an agent. A runner for one agent starts the sessions and gives the grader what each session left behind. The Pi runner is in [`pi/`](pi/), the Claude Code runner in [`claude-code/`](claude-code/), the Codex runner in [`codex/`](codex/), and what they share in [`runner.ts`](runner.ts).
 
 ## Dataset
 
@@ -102,5 +102,24 @@ Each session loads only the plugin in [`claude-code/`](../claude-code/), with `-
 - **Without the tools**: the session starts with the plugin's tools turned off, as for Pi. The plugin then registers no tools and gives the rules for files.
 - **Permissions**: Pi asks for no approval. Here the sessions run in `acceptEdits`, which allows a file write in the working directory and in the journal (`--add-dir`), with an allow list of the read tools, of the read-only shell commands that the rules for files use, and of the git commands that read the repository for a new entry (`git rev-parse`, `git symbolic-ref` and `git log`). A session without a UI refuses any other call, and the report counts those calls. The journal tools get no permission check at all at the moment (anthropics/claude-code#104217), so the tools mode never has a refused call.
 - **Deferred tools**: the plugin's `list` and `read` are deferred, so a session loads them with `ToolSearch` before it calls them. Pi's tools are always loaded.
+
+## Run it in Codex
+
+Codex must be logged in (`~/.codex/auth.json`, or the one in `CODEX_HOME`), or use a model of an Azure resource with `--provider azure`. The other flags are the same as in Pi, and the model is a Codex model id, or with Azure the name of a deployment:
+
+```sh
+node eval/codex/run.ts --repeat 3
+node eval/codex/run.ts --cases recall-needle,write-milestone --model gpt-5.6-terra
+node eval/codex/run.ts --provider azure --model gpt-5.6-terra --repeat 3
+```
+
+Each session gets its own home, as in Pi, and its own `CODEX_HOME` with a link to `auth.json`, the settings of the run, and only the plugin of this checkout, which the runner installs from the marketplace of this checkout. The differences from the Pi runner:
+
+- **Messages**: Codex has no mode that takes one message after another. The first message of a case starts a thread with `codex exec --json`, and each later message continues it with `codex exec resume`. A session without a UI cannot trust the hooks, so each run bypasses the trust.
+- **Permissions**: the sessions run in `workspace-write` with no approval. The MCP server of the tools runs outside the sandbox. Without the tools, the journal is a writable root, because the model then writes each entry with its own tools in the sandbox. A command that the sandbox refuses is a failed call, and the report does not count it as refused.
+- **Tool calls**: a journal tool has the name that the model sees (`mcp__agent_journal__list`), a shell command is `shell`, and a file change is `apply_patch`.
+- **Errors**: Codex sends an `error` event when it retries, for example after a rate limit of the provider. Only a turn that fails or does not end is an error of the session. A run into the same `--out` folder skips each session that already has a record without an error, so it finishes the sessions that are missing or failed.
+- **Cost**: a ChatGPT login gives no price, so the cost of each session is 0. With Azure, the cost comes from the tokens of the session and the price of the model in Pi's model data, and the report names the model as `azure/<deployment>`.
+- **Azure**: the runner takes the endpoint from `AZURE_OPENAI_BASE_URL` and the key from `AZURE_OPENAI_API_KEY`, or else both from the Azure provider of Pi (`~/.pi/agent/models.json` and `auth.json`). It gives Codex the resource's `/openai/v1` endpoint with the Responses API.
 
 The eval runs at any time of day. A key entry of today is at 00:30, which is on yesterday's UTC date in all three zones, also in Berlin's winter time (UTC+1). The newest entry is 20 minutes before the run, so the runner takes the first of `Europe/Berlin`, `Asia/Dubai` and `Asia/Tokyo` where it is now between 03:00 and 22:59. All three are east of UTC, so a local day starts on the UTC date before it, which is what the cases about yesterday test. The record of each session names its time zone.

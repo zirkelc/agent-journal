@@ -5,7 +5,6 @@ import type { Register, Timer } from 'claude-code';
 import { atom, read, update } from 'claude-code';
 import { AGENT_PROMPT, scopeOf, searchModelOf, TOOL_SPECS, WRITE_SPEC } from './agent.js';
 import {
-  type ByField,
   capped,
   entriesOf,
   fitList,
@@ -16,12 +15,13 @@ import {
   MAX_LIMIT,
   MAX_OUTPUT,
   offsetOf,
+  queryOf,
   readArgs,
+  stringsOf,
   withNote,
   withOlder,
   writeArgs,
   writtenIdOf,
-  type Query,
 } from './cli.js';
 import { ALL_DATES, entryOfText, shortResult } from './format.js';
 import type { Host } from './host.js';
@@ -368,7 +368,11 @@ export const register: Register = (on) => {
     try {
       const summary = typeof input.summary === 'string' ? input.summary : '';
       const body = typeof input.body === 'string' ? input.body : '';
-      args = writeArgs(summary, body, session.cwd, session.sessionId, session.agent);
+      args = writeArgs({
+        summary,
+        body,
+        session: { cwd: session.cwd, sessionId: session.sessionId, agent: session.agent },
+      });
     } catch (error) {
       if (error instanceof InputError) return { deny: error.message };
       throw error;
@@ -717,47 +721,3 @@ function mappedText(output: unknown, map: (text: string) => string): unknown {
 /** The current project's name: the last part of the repository's root, or null outside one. */
 const projectOf = (repo: { root: string } | null): string | null =>
   repo ? (repo.root.split('/').filter(Boolean).pop() ?? null) : null;
-
-/** A tool's input as the query of `list` or the filters of `read`: only the values of the right type count. */
-function queryOf(input: Record<string, unknown>): Query {
-  const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
-  const number = (value: unknown) => (typeof value === 'number' ? value : undefined);
-  return {
-    terms: stringsOf(input.terms),
-    isFixed: input.fixed === true,
-    date: text(input.date),
-    since: text(input.since),
-    until: text(input.until),
-    project: text(input.project),
-    branch: text(input.branch),
-    commit: text(input.commit),
-    cwd: text(input.cwd),
-    host: text(input.host),
-    user: text(input.user),
-    agent: text(input.agent),
-    limit: number(input.limit),
-    offset: number(input.offset),
-    /** Checked against the fields where the arguments are made. */
-    by: input.by === undefined || input.by === null ? undefined : (String(input.by) as ByField),
-  };
-}
-
-/**
- * A list of strings from a tool's input. A model sometimes gives a list as one
- * string, or as the JSON text of a list, so both count as the list.
- */
-function stringsOf(value: unknown): Array<string> {
-  let items: unknown = value;
-  if (typeof value === 'string' && value.trim().startsWith('[')) {
-    try {
-      items = JSON.parse(value);
-    } catch {
-      items = [value];
-    }
-  }
-  const list = Array.isArray(items) ? items : typeof items === 'string' ? [items] : [];
-  return list
-    .filter((item) => typeof item === 'string')
-    .map((item) => item.trim())
-    .filter((item) => item !== '');
-}
