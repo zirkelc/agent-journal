@@ -12,7 +12,7 @@ The Claude Code plugin of [Agent Journal](../README.md) is a [mod](https://code.
 
 ## Install
 
-The plugin needs Claude Code 2.1.287 or later. Install it:
+The plugin needs Claude Code 2.1.299 or later. Install it:
 
 ```
 /plugin marketplace add zirkelc/agent-plugins
@@ -54,7 +54,7 @@ You can allow the tools with a rule in `~/.claude/settings.json`, as for any oth
 }
 ```
 
-At the moment, Claude Code does not ask for permission before a call of these tools, in any permission mode, also without a rule. A mod answers the calls of its own tools, and then Claude Code does not do a permission check ([anthropics/claude-code#104217](https://github.com/anthropics/claude-code/issues/104217)). Only a deny rule has an effect: it removes the tool from the model's list.
+Claude Code does not ask for permission before a call of these tools, in any permission mode, also without a rule. The plugin answers the calls of its own tools, and then Claude Code does no permission check. Only a deny rule has an effect: it removes the tool from the model's list. This is by design: with a permission check, a headless session (`claude -p`) or an app that runs Claude Code through the Agent SDK would write no entries unless an allow rule exists, and nothing would show why.
 
 ## Hooks
 

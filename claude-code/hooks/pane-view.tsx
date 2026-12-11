@@ -265,7 +265,7 @@ function headerView(ui: Ui, actions: PaneActions, model: PaneModel): RenderEleme
   return (
     <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
       {/* The star and the color are the logo's, and the theme color follows the person's theme. */}
-      <Text bold color="claude">
+      <Text weight="semibold" color="claude">
         ✦ AGENT JOURNAL
       </Text>
       <Box flexDirection="row" columnGap={2}>
@@ -427,7 +427,7 @@ function dateView(ui: Ui, actions: PaneActions, model: PaneModel): RenderElement
       {date.unit !== 'all' && (
         <Box key="period" flexDirection="row" marginLeft={2}>
           {actionButton(ui, model, 'date:back', '‹', () => actions.stepDate(-1), 'neutral')}
-          <Text bold>{periodText(date)}</Text>
+          <Text weight="semibold">{periodText(date)}</Text>
           {actionButton(ui, model, 'date:forward', '›', () => actions.stepDate(1), isNewest ? 'dim' : 'neutral')}
         </Box>
       )}
@@ -442,7 +442,7 @@ function projectChip(ui: Ui, project: string | null): RenderElement | null {
   return (
     <Box key="chip" flexDirection="row" marginTop={1}>
       <Box paddingX={1} backgroundColor={colorOf(project)}>
-        <Text bold>{sanitize(project)}</Text>
+        <Text weight="semibold">{sanitize(project)}</Text>
       </Box>
     </Box>
   );
@@ -519,7 +519,7 @@ function listView(ui: Ui, actions: PaneActions, model: PaneModel): RenderElement
       if (line.kind === 'entry') return entryRow(ui, actions, line.entry, line.time, width, model.columns, 'entry');
       if (line.kind === 'day')
         return (
-          <Text key={`line:${window.top + at}`} bold>
+          <Text key={`line:${window.top + at}`} weight="semibold">
             {line.heading}
           </Text>
         );
@@ -607,7 +607,7 @@ function entryView(ui: Ui, actions: PaneActions, model: PaneModel, opened: NonNu
           paddingX={1}
           marginBottom={1}
         >
-          <Text bold wrap="wrap">
+          <Text weight="semibold" wrap="wrap">
             {sanitize(parsed.fields.summary)}
           </Text>
         </Box>
@@ -668,7 +668,7 @@ function turnView(ui: Ui, actions: PaneActions, model: PaneModel, turn: JournalT
   const answer = splitSources(turn.answer).text;
   return (
     <Box key={`turn:${index}`} flexDirection="column" marginBottom={1}>
-      <Text bold color="cyan">{`› ${sanitize(turn.question)}`}</Text>
+      <Text weight="semibold" color="cyan">{`› ${sanitize(turn.question)}`}</Text>
       {turn.status === 'asking' && turn.steps.length > 0 && (
         <Box flexDirection="column" marginTop={1}>
           {turn.steps.map((step, at) => (
@@ -687,7 +687,7 @@ function turnView(ui: Ui, actions: PaneActions, model: PaneModel, turn: JournalT
         <Box flexDirection="column" marginTop={1}>
           <Box flexDirection="row">
             <Text color="cyan">≡ </Text>
-            <Text dimColor bold>{`Sources (${sources.length})`}</Text>
+            <Text dimColor weight="semibold">{`Sources (${sources.length})`}</Text>
           </Box>
           <Box flexDirection="column" paddingLeft={2}>
             {sources.map((entry) => (
@@ -737,7 +737,7 @@ function chatView(ui: Ui, actions: PaneActions, model: PaneModel): RenderElement
       {model.chat.map((turn, index) => turnView(ui, actions, model, turn, index))}
       <Text dimColor>{'─'.repeat(model.columns)}</Text>
       <Box flexDirection="row">
-        <Text bold>❯ </Text>
+        <Text weight="semibold">❯ </Text>
         <Input
           key="ask"
           placeholder={

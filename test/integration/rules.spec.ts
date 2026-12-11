@@ -81,28 +81,32 @@ function transcript(sessionId: string): Array<Record<string, unknown>> {
 
 /**
  * The rows that carry the rules, each by how it got there: a hidden row the mod
- * appended (`isMeta`), or context a hook added to a prompt (its attachment type).
- * A compaction summary that only mentions the rules is no such row: only the
- * mark counts. Claude Code also stores copies of the API requests it sends
+ * appended (`plugin_note`), or context a hook added to a prompt (its attachment
+ * type). A compaction summary that only mentions the rules is no such row: only
+ * the mark counts. Claude Code also stores copies of the API requests it sends
  * (`api-request-blob`), which hold the rules that are already in the
- * conversation, so they are no delivery either.
+ * conversation, so they are no delivery either. Claude Code stores an appended
+ * row once while it holds the row back and again when it sends it, both under
+ * the same `rowUuid`, so each row counts once.
  */
 function rulesRows(sessionId: string): Array<string> {
-  return transcript(sessionId)
+  const rows = transcript(sessionId)
     .filter((row) => row.type !== 'api-request-blob')
-    .filter((row) => JSON.stringify(row).includes(RULES_MARK))
-    .map((row) => {
-      const attachment = row.attachment as { type?: string } | undefined;
-      if (attachment?.type) return attachment.type;
-      return row.isMeta ? 'isMeta' : String(row.type);
-    });
+    .filter((row) => JSON.stringify(row).includes(RULES_MARK));
+  const byRow = new Map<string, string>();
+  rows.forEach((row, index) => {
+    const attachment = row.attachment as { type?: string; rowUuid?: string } | undefined;
+    const kind = attachment?.type ?? (row.isMeta ? 'isMeta' : String(row.type));
+    byRow.set(attachment?.rowUuid ?? `row:${index}`, kind);
+  });
+  return [...byRow.values()];
 }
 
 /** Whether Claude Code seated its built-in guard, which skips a person's mods on prompt.context. */
 const isGuarded = (debug: string): boolean => debug.includes('cc-plugin-sec-default@builtin seated');
 
 /** How the rules reach a session: a hidden row from prompt.context, or prompt.submit context under the guard. */
-const deliveryOf = (debug: string): string => (isGuarded(debug) ? 'hook_additional_context' : 'isMeta');
+const deliveryOf = (debug: string): string => (isGuarded(debug) ? 'hook_additional_context' : 'plugin_note');
 
 /**
  * Real Claude Code sessions with this checkout as their plugin. They run in the
