@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/zirkelc/agent-journal/compare/v0.11.0...v0.11.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* show the README's slogan and questions on the plugin pages ([#19](https://github.com/zirkelc/agent-journal/issues/19)) ([9175d4d](https://github.com/zirkelc/agent-journal/commit/9175d4dec4d3de3fbab2bf02d4a1caa602e143ad))
+
 ## [0.11.0](https://github.com/zirkelc/agent-journal/compare/v0.10.1...v0.11.0) (2026-12-11)
 
 
