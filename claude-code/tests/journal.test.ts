@@ -3,7 +3,7 @@ import type { Timer } from 'claude-code';
 import type { JournalDate, JournalList, JournalOpened, JournalSync, JournalTurn, JournalView } from '../types';
 import { AGENT_PROMPT, type Scope, type SearchModel } from '../hooks/agent.js';
 import type { Cell, Host } from '../hooks/host.js';
-import { TOOL_LIST, TOOL_READ, toolName } from '../hooks/names.js';
+import { TOOL_NAMES } from '../hooks/names.js';
 import { isFailedStep } from '../hooks/pane-view.js';
 import {
   agentOf,
@@ -261,22 +261,22 @@ describe('journal', () => {
     // Act
     const steps = [
       stepOf(
-        toolName(TOOL_LIST),
+        TOOL_NAMES.LIST,
         { since: '2026-09-27T22:00:00Z', until: '2026-10-04T21:59:59Z', project: '.' },
         { isOk: true, entries: [entry, entry] },
         [],
         zone,
       ),
       stepOf(
-        toolName(TOOL_LIST),
+        TOOL_NAMES.LIST,
         { since: 'today', until: 'today', project: '.' },
         { isOk: true, entries: [entry] },
         [],
         zone,
       ),
-      stepOf(toolName(TOOL_LIST), { terms: ['race'] }, { isOk: true, entries: [] }, [], zone),
-      stepOf(toolName(TOOL_READ), { which: ['2026-10-07T095401Z'] }, { isOk: true, entries: [] }, [entry], zone),
-      stepOf(toolName(TOOL_READ), { which: ['2026-10-04T223000Z'] }, { isOk: true, entries: [] }, [], zone),
+      stepOf(TOOL_NAMES.LIST, { terms: ['race'] }, { isOk: true, entries: [] }, [], zone),
+      stepOf(TOOL_NAMES.READ, { which: ['2026-10-07T095401Z'] }, { isOk: true, entries: [] }, [entry], zone),
+      stepOf(TOOL_NAMES.READ, { which: ['2026-10-04T223000Z'] }, { isOk: true, entries: [] }, [], zone),
     ];
 
     // Assert
@@ -296,10 +296,10 @@ describe('journal', () => {
 
     // Act
     const steps = [
-      stepOf(toolName(TOOL_LIST), { since: 'today', project: '.' }, failed, [], zone),
-      stepOf(toolName(TOOL_LIST), { terms: ['race'] }, failed, [], zone),
-      stepOf(toolName(TOOL_READ), { which: ['2026-10-07T095401Z'] }, failed, [], zone),
-      stepOf(toolName(TOOL_LIST), { terms: ['failed'] }, { isOk: true, entries: [] }, [], zone),
+      stepOf(TOOL_NAMES.LIST, { since: 'today', project: '.' }, failed, [], zone),
+      stepOf(TOOL_NAMES.LIST, { terms: ['race'] }, failed, [], zone),
+      stepOf(TOOL_NAMES.READ, { which: ['2026-10-07T095401Z'] }, failed, [], zone),
+      stepOf(TOOL_NAMES.LIST, { terms: ['failed'] }, { isOk: true, entries: [] }, [], zone),
     ];
 
     // Assert

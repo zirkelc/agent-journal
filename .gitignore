@@ -12,3 +12,6 @@ node_modules/
 
 # Session records of the eval runs.
 /eval/results/
+
+# Plans for work that is not done yet. They stay local.
+/plans/

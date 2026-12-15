@@ -5,7 +5,7 @@
   <img src="https://raw.githubusercontent.com/zirkelc/agent-journal/main/assets/pi-session-light.gif" alt="Pi changes a function and writes a journal entry with its write tool. Then a new Pi session finds an older entry with its list and read tools, and answers why an older decision was made" />
 </picture>
 
-[Agent Journal](https://github.com/zirkelc/agent-journal) is a journal that your agent writes itself: one small markdown file for each milestone, in a format that is easy to read and to search with `grep`. This package is the extension for [Pi](https://pi.dev). It gives each session the rules for the journal and three tools to read and write it, and syncs the journal with git when you turn sync on.
+[Agent Journal](https://github.com/zirkelc/agent-journal) is a journal that your agent writes itself: one small markdown file for each milestone, in a format that is easy to read and to search with `grep`. This package is the extension for [Pi](https://pi.dev). It gives each session the rules for the journal and the tools to read and write it, a `recap` skill that saves recaps of a period, and syncs the journal with git when you turn sync on.
 
 > **Note:** this page describes only the Pi extension. For the entry format, the configuration, git sync and the CLI, see the [main README](https://github.com/zirkelc/agent-journal#readme).
 
@@ -27,17 +27,19 @@ Then restart Pi or run `/reload` to load the new version.
 
 ## Tools
 
-The model reads and writes the journal with three tools of the extension:
+The model reads and writes the journal with the tools of the extension:
 
 - `agent_journal_list` lists entries by project, date, directory, host, user or agent, searches the summaries and bodies with regex terms, and counts the matches per project, day, host, user or agent.
-- `agent_journal_read` returns entries in full: the latest, one or more by ID, or all the entries of a day, a month or a year.
+- `agent_journal_read` returns entries in full: the latest, one or more by ID, or all the entries of a day, an ISO week, a month or a year.
 - `agent_journal_write` adds one entry. The model gives only the summary and the body. The tool sets the date, the project, the directory, the host, the user, the agent and the session.
+
+- `agent_journal_recap_list`, `agent_journal_recap_read` and `agent_journal_recap_write` show the state of the recaps of a period, read one, and save one. The `recap` skill (`/skill:recap last week`) uses them.
 
 Only a session with a UI (the terminal UI or RPC mode) gets the tools and the rules. A session in print mode (`pi -p`) or JSON mode gets neither, so a subagent that runs as a `pi` process does not write entries.
 
 ## Permissions
 
-Pi does not ask for approval before a tool call, so there is no permission step. A permission extension can decide from the tools' annotations: `agent_journal_list` and `agent_journal_read` are read-only, and `agent_journal_write` only adds a file and does not reach the network.
+Pi does not ask for approval before a tool call, so there is no permission step. A permission extension can decide from the tools' annotations: `agent_journal_list`, `agent_journal_read`, `agent_journal_recap_list` and `agent_journal_recap_read` are read-only, `agent_journal_write` only adds a file, and `agent_journal_recap_write` replaces only the recap of its period, which is made from the entries and can be made again. No tool reaches the network.
 
 ## Rules
 

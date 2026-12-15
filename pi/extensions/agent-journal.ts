@@ -11,7 +11,18 @@ import {
   isToolsOn,
   MAX_LIMIT,
   MAX_OUTPUT,
+  RECAP_LIST_TOOL,
+  RECAP_READ_TOOL,
+  RECAP_WRITE_TOOL,
+  type RecapInput,
+  recapListAnswer,
+  recapOf,
+  recapReadAnswer,
+  recapWriteAnswer,
+  type RunCli,
   summaryProblem,
+  TOOL_PREFIXES,
+  toolNamesOf,
   TOOLS_ENV,
   withNote,
   withOlder,
@@ -20,7 +31,8 @@ import {
 /**
  * The Pi extension of Agent Journal.
  *
- * It gives the model three tools that write and read the journal, and it adds
+ * It gives the model the tools that write and read the journal and its
+ * recaps, and it adds
  * the rules for them to the system prompt of each run. With the tools turned
  * off, the rules tell the model to write and read the entries as files with
  * its own tools instead. Pi builds the system
@@ -39,10 +51,10 @@ import {
 export const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'agent-journal');
 
 /** What each tool name starts with. The rules name the tools with it. */
-export const TOOL_PREFIX = 'agent_journal_';
-export const TOOL_WRITE = `${TOOL_PREFIX}write`;
-export const TOOL_LIST = `${TOOL_PREFIX}list`;
-export const TOOL_READ = `${TOOL_PREFIX}read`;
+export const TOOL_PREFIX = TOOL_PREFIXES.pi;
+
+/** The full name of each journal tool, as the extension registers it and the model calls it. */
+export const TOOL_NAMES = toolNamesOf(TOOL_PREFIX);
 
 /** The name of the system prompt section with the rules. Pi puts the section in a tag with this name. */
 export const SECTION = 'agent_journal';
@@ -67,7 +79,10 @@ export { capped, DEFAULT_LIMIT, fitList, isCut, isToolsOn, MAX_LIMIT, MAX_OUTPUT
 
 const FILTERS = {
   date: Type.Optional(
-    Type.String({ description: 'One local year, month or day: 2026, 2026-01, 2026-01-11, today or yesterday.' }),
+    Type.String({
+      description:
+        'One local year, month, ISO week or day: 2026, 2026-01, 2026-W02, 2026-01-11, or today, yesterday, this-week, last-week, this-month, last-month, this-year or last-year.',
+    }),
   ),
   since: Type.Optional(
     Type.String({
@@ -278,7 +293,7 @@ export default function agentJournal(pi: ExtensionAPI) {
      * destructive, and none of the tools reaches the network.
      */
     pi.registerTool({
-      name: TOOL_WRITE,
+      name: TOOL_NAMES.WRITE,
       label: 'Journal write',
       description:
         'Writes one new journal entry for this session and answers with its id. The date, project, directory, host, user, agent and session are filled in.',
@@ -309,7 +324,7 @@ export default function agentJournal(pi: ExtensionAPI) {
     });
 
     pi.registerTool({
-      name: TOOL_LIST,
+      name: TOOL_NAMES.LIST,
       label: 'Journal list',
       description:
         'Lists journal entries, oldest first: one line each with id, project and summary, separated by tabs. With terms, it searches the summaries and the bodies, and each line ends with the body line that matched (empty when the summary matched). A last line says which offset gives the older matches that the limit left out. With by, it lists no entries but counts every match for each value of that field, one line each with the count and the value, and a last line with the total: use it for any count, and never count the lines of a list yourself.',
@@ -358,7 +373,7 @@ export default function agentJournal(pi: ExtensionAPI) {
     });
 
     pi.registerTool({
-      name: TOOL_READ,
+      name: TOOL_NAMES.READ,
       label: 'Journal read',
       description:
         'Returns journal entries in full, frontmatter and body, separated by a blank line: the latest entry, entries by id, or every entry of a period, oldest first. A period too long for one result gives the summaries of its entries instead, to read by id.',
@@ -367,7 +382,7 @@ export default function agentJournal(pi: ExtensionAPI) {
         which: Type.Array(Type.String(), {
           minItems: 1,
           description:
-            'One of: ["latest"]; one or more entry ids, each whole or a prefix that matches one entry; or one local period: ["today"], ["yesterday"], ["2026"], ["2026-10"] or ["2026-10-22"].',
+            'One of: ["latest"]; one or more entry ids, each whole or a prefix that matches one entry; or one local period: ["today"], ["yesterday"], ["last-week"], ["last-month"], ["2026"], ["2026-10"], ["2026-W43"] or ["2026-10-22"].',
         }),
         project: FILTERS.project,
         branch: FILTERS.branch,
@@ -445,6 +460,60 @@ export default function agentJournal(pi: ExtensionAPI) {
         );
       },
     });
+
+    /** The recap tools run the CLI where the session works, so a project `.` is the current project. */
+    const recapRun =
+      (ctx: ExtensionContext): RunCli =>
+      async (args) => {
+        const run = await cli(args, ctx.cwd, READ_TIMEOUT_MS);
+        if (!run) return { exitCode: -1, stdout: '', stderr: 'agent-journal did not run' };
+        if (run.killed) return { exitCode: -1, stdout: '', stderr: 'agent-journal did not finish in time' };
+        return { exitCode: run.code, stdout: run.stdout, stderr: run.stderr };
+      };
+
+    pi.registerTool({
+      name: TOOL_NAMES.RECAP_LIST,
+      label: 'Journal recap list',
+      description: RECAP_LIST_TOOL.description,
+      promptSnippet: 'Show which journal recaps of a period exist and whether they are up to date',
+      parameters: Type.Unsafe<RecapInput>(RECAP_LIST_TOOL.inputSchema),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        return textResult(await recapListAnswer({ recap: recapOf(params), run: recapRun(ctx) }));
+      },
+    });
+
+    pi.registerTool({
+      name: TOOL_NAMES.RECAP_READ,
+      label: 'Journal recap read',
+      description: RECAP_READ_TOOL.description,
+      promptSnippet: 'Read the journal recap of a period',
+      parameters: Type.Unsafe<RecapInput>(RECAP_READ_TOOL.inputSchema),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        return textResult(await recapReadAnswer({ recap: recapOf(params), run: recapRun(ctx) }));
+      },
+    });
+
+    /**
+     * A recap write replaces the recap of its period, and the same call gives
+     * the same file. It is not destructive: a recap is made from the entries,
+     * which it never changes, so it can always be made again.
+     */
+    pi.registerTool({
+      name: TOOL_NAMES.RECAP_WRITE,
+      label: 'Journal recap write',
+      description: RECAP_WRITE_TOOL.description,
+      promptSnippet: 'Save the journal recap of a period',
+      parameters: Type.Unsafe<RecapInput>(RECAP_WRITE_TOOL.inputSchema),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const text = await recapWriteAnswer({ recap: recapOf(params), run: recapRun(ctx) });
+        /** The push runs in the background, so the turn does not wait for it. */
+        void readConfig(ctx.cwd).then(({ isSyncOn }) => (isSyncOn ? sync(ctx.cwd) : undefined));
+        return textResult(text);
+      },
+    });
   }
 
   /**
@@ -467,14 +536,15 @@ export default function agentJournal(pi: ExtensionAPI) {
     void read.then(({ isSyncOn }) => (isSyncOn ? sync(ctx.cwd) : undefined));
     /** The rules for the tools only when the session can call them: `--tools` or another extension can leave them out. */
     const active = pi.getActiveTools();
-    const canCall = hasTools && [TOOL_WRITE, TOOL_LIST, TOOL_READ].every((name) => active.includes(name));
+    const canCall =
+      hasTools && [TOOL_NAMES.WRITE, TOOL_NAMES.LIST, TOOL_NAMES.READ].every((name) => active.includes(name));
     /** Both variants name the session: the rules for files to copy into an entry, the rules for the tools as the values of the filters. */
     const args = ['context', '--cwd', ctx.cwd];
     const sessionId = ctx.sessionManager.getSessionId();
     if (sessionId) args.push('--session-id', sessionId);
     // The model the session starts with. After a switch of the model, the write tool records the new one, while the rules keep this one, which is still correct enough for a filter.
     args.push('--agent', agentOf(ctx));
-    if (canCall) args.push('--tools', TOOL_PREFIX);
+    if (canCall) args.push('--tools');
     const run = await cli(args, ctx.cwd, READ_TIMEOUT_MS);
     const made = isDone(run) ? run.stdout.trim() : '';
     rules = made === '' ? null : made;

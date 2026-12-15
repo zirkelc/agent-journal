@@ -4,7 +4,7 @@
  * the pool that runs the sessions.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import type { Case } from './dataset.ts';
 import { type grade, ID } from './grade.ts';
@@ -80,6 +80,8 @@ export type Record_ = {
   checks: ReturnType<typeof grade>['checks'];
   answer: string;
   written: Array<string>;
+  /** The recaps that the session saved, each as its path below `recaps` and its text. */
+  recaps?: Array<string>;
   toolCalls: Array<ToolCall>;
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
   cost: number;
@@ -137,6 +139,19 @@ export function strayEntries(
   }
   return [...found].sort();
 }
+
+/** Every recap file in a journal, with its path below the `recaps` folder. */
+export function recapsOf(journalDir: string): Array<{ path: string; text: string }> {
+  const folder = join(journalDir, 'recaps');
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .filter((path) => path.endsWith('.md'))
+    .sort()
+    .map((path) => ({ path, text: readFileSync(join(folder, path), 'utf8') }));
+}
+
+/** Whether a case runs in a mode: every case runs in both, unless it names its modes. */
+export const runsIn = (test: Case, mode: Mode): boolean => !test.modes || test.modes.includes(mode);
 
 /** Runs the jobs with at most `limit` at a time. */
 export async function pool<T>(jobs: Array<() => Promise<T>>, limit: number): Promise<Array<T>> {

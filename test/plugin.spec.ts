@@ -11,8 +11,12 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { MAX_OUTPUT } from '../shared/lib/tools.ts';
-import { baseEnv, fixture, ROOT } from './helpers.js';
+import { parse as parseYaml } from 'yaml';
+import { MAX_OUTPUT, TOOL_PREFIXES, TOOLS } from '../shared/lib/tools.ts';
+import { TOOL_NAMES } from '../claude-code/hooks/names.ts';
+import { TOOL_NAMES as PI_TOOL_NAMES } from '../pi/extensions/agent-journal.ts';
+import { renderTemplate } from '../scripts/render-template.ts';
+import { baseEnv, fixture, type Plugin, ROOT } from './helpers.js';
 
 /**
  * A manifest is only read by its agent, at install time, on someone else's
@@ -127,7 +131,7 @@ describe.each(AGENTS)('the $name plugin', (agent) => {
     expect(plugin.license).toBe('MIT');
   });
 
-  test(`should ship a hook and nothing else`, () => {
+  test(`should ship a hook, and its skills in the default folder`, () => {
     // Arrange
     const plugin = read(agent.manifest);
 
@@ -135,11 +139,12 @@ describe.each(AGENTS)('the $name plugin', (agent) => {
     expect(statSync(join(ROOT, agent.dir, plugin.hooks)).isFile()).toBe(true);
     /**
      * The settings are one `config set` away and every agent has a shell, so
-     * neither plugin carries a command for it. A skill comes back when there is
-     * something worth a skill.
+     * neither plugin carries a command for it. Both agents load the `skills/`
+     * folder of a plugin without a key in the manifest.
      */
     expect(plugin.commands).toBeUndefined();
     expect(plugin.skills).toBeUndefined();
+    expect(statSync(join(ROOT, agent.dir, 'skills', 'recap', 'SKILL.md')).isFile()).toBe(true);
   });
 });
 
@@ -200,6 +205,7 @@ const SHARED: Array<{ source: string; copy: string }> = [
   { source: 'LICENSE', copy: 'LICENSE' },
   /** The TypeScript of the journal tools. */
   { source: 'shared/lib', copy: 'lib' },
+  { source: 'shared/skills', copy: 'skills' },
 ];
 
 /** Every file under `item` in `dir`, relative to `item`, or `''` when `item` is a file. */
@@ -211,6 +217,10 @@ function filesUnder(dir: string, item: string): Array<string> {
     statSync(join(path, entry)).isFile(),
   );
 }
+
+/** Whether a shared file is a template, which sync compiles for each plugin rather than copying it as it is. */
+const isTemplate = (source: string): boolean =>
+  [join('shared', 'templates'), join('shared', 'skills')].some((folder) => source.startsWith(folder + '/'));
 
 /** Each shared file at the root, with the path of its copy in `dir`. */
 function sharedPairs(dir: string): Array<{ source: string; copy: string }> {
@@ -243,7 +253,7 @@ describe.each(PLUGINS)('the shared core in the $name plugin', (agent) => {
     expect(copied).toEqual(expected);
   });
 
-  test(`should hold the same content and modes as the root`, () => {
+  test(`should hold the same content and modes as the root, with each template compiled for the plugin`, () => {
     // Arrange
     const pairs = sharedPairs(agent.dir);
 
@@ -251,7 +261,10 @@ describe.each(PLUGINS)('the shared core in the $name plugin', (agent) => {
     const differ = pairs.filter((pair) => {
       const source = join(ROOT, pair.source);
       const copy = join(ROOT, pair.copy);
-      return !readFileSync(copy).equals(readFileSync(source)) || isExecutable(copy) !== isExecutable(source);
+      const expected = isTemplate(pair.source)
+        ? Buffer.from(renderTemplate({ plugin: agent.dir as Plugin, template: readFileSync(source, 'utf8') }))
+        : readFileSync(source);
+      return !readFileSync(copy).equals(expected) || isExecutable(copy) !== isExecutable(source);
     });
 
     // Assert
@@ -264,6 +277,85 @@ describe.each(PLUGINS)('the shared core in the $name plugin', (agent) => {
 
     // Assert
     expect(bin).toBeUndefined();
+  });
+});
+
+describe('the templates', () => {
+  const PLUGIN_DIRS = ['claude-code', 'codex', 'pi'] as const;
+
+  test(`should keep a block for the plugin it names and drop it for the others`, () => {
+    // Arrange
+    const template = 'a\n{{#if claude-code codex}}\nb\n{{/if}}\n{{#if pi}}\nc\n{{/if}}\nd\n';
+
+    // Act
+    const rendered = PLUGIN_DIRS.map((plugin) => renderTemplate({ plugin, template }));
+
+    // Assert
+    expect(rendered).toEqual(['a\nb\nd\n', 'a\nb\nd\n', 'a\nc\nd\n']);
+  });
+
+  test(`should name each tool as the agent of the plugin calls it`, () => {
+    // Arrange
+    const template = 'Call `{{TOOL_WRITE}}`, then `{{TOOL_RECAP_LIST}}`.\n';
+
+    // Act
+    const rendered = PLUGIN_DIRS.map((plugin) => renderTemplate({ plugin, template }));
+
+    // Assert
+    expect(rendered).toEqual([
+      'Call `mcp__agent-journal__write`, then `mcp__agent-journal__recap_list`.\n',
+      'Call `mcp__agent_journal__write`, then `mcp__agent_journal__recap_list`.\n',
+      'Call `agent_journal_write`, then `agent_journal_recap_list`.\n',
+    ]);
+  });
+
+  test(`should refuse a value that it does not know`, () => {
+    // Arrange
+    const template = 'Call `{{TOOL_DELETE}}`.\n';
+
+    // Act
+    const render = () => renderTemplate({ plugin: 'pi', template });
+
+    // Assert
+    expect(render).toThrow('{{TOOL_DELETE}}');
+  });
+});
+
+describe.each(PLUGINS)('the recap skill of the $name plugin', (agent) => {
+  const skill = () => readFileSync(join(ROOT, agent.dir, 'skills', 'recap', 'SKILL.md'), 'utf8');
+
+  test(`should name the recap tools as its agent calls them, with no value left to fill on sync`, () => {
+    // Arrange, Act
+    const text = skill();
+
+    // Assert
+    const prefix = TOOL_PREFIXES[agent.dir as Plugin];
+    for (const tool of [TOOLS.RECAP_LIST, TOOLS.RECAP_READ, TOOLS.RECAP_WRITE, TOOLS.LIST, TOOLS.READ]) {
+      expect(text).toContain(`\`${prefix}${tool}\``);
+    }
+    expect(text).not.toContain('{{');
+  });
+
+  test(`should have frontmatter that a strict YAML parser reads`, () => {
+    // Arrange
+    const head = skill()
+      .split('\n---\n')[0]!
+      .replace(/^---\n/, '');
+
+    // Act
+    const parsed = () => parseYaml(head, { strict: true, uniqueKeys: true });
+
+    // Assert
+    expect(parsed).not.toThrow();
+  });
+
+  test(`should have the name recap, and run in a fork only in Claude Code`, () => {
+    // Arrange, Act
+    const head = skill().split('\n---\n')[0]!;
+
+    // Assert
+    expect(head).toMatch(/^---\nname: recap\ndescription: .+/);
+    expect(head.includes('\ncontext: fork')).toBe(agent.dir === 'claude-code');
   });
 });
 
@@ -287,6 +379,13 @@ describe('the Claude Code hooks module', () => {
     expect(statSync(join(ROOT, 'claude-code', dirname(plugin.hooks), modules[0]!)).isFile()).toBe(true);
     expect(statSync(join(ROOT, 'claude-code', plugin.types)).isFile()).toBe(true);
   });
+  test(`should name the tools of the module in its rules`, () => {
+    // Arrange, Act
+    const rules = readFileSync(join(ROOT, 'claude-code', 'templates', 'INSTRUCTIONS.md'), 'utf8');
+
+    // Assert
+    expect(rules).toContain(`\`${TOOL_NAMES.WRITE}\` tool`);
+  });
 });
 
 describe('the Pi package', () => {
@@ -298,17 +397,25 @@ describe('the Pi package', () => {
     expect(pkg.name).toBe('pi-agent-journal');
     expect(pkg.license).toBe('MIT');
     expect(pkg.keywords).toContain('pi-package');
-    expect(pkg.pi).toEqual({ extensions: ['./extensions'] });
+    expect(pkg.pi).toEqual({ extensions: ['./extensions'], skills: ['./skills'] });
     expect(statSync(join(ROOT, 'pi', 'extensions', 'agent-journal.ts')).isFile()).toBe(true);
   });
 
+  test(`should name the tools of the extension in its rules`, () => {
+    // Arrange, Act
+    const rules = readFileSync(join(ROOT, 'pi', 'templates', 'INSTRUCTIONS.md'), 'utf8');
+
+    // Assert
+    expect(rules).toContain(`\`${PI_TOOL_NAMES.WRITE}\` tool`);
+  });
+
   /** npm publishes only the paths in `files`, and the extension runs the CLI, reads the templates and imports the shared code. */
-  test(`should publish the extension, the CLI, the shared code and the templates`, () => {
+  test(`should publish the extension, the CLI, the shared code, the templates and the skills`, () => {
     // Arrange, Act
     const pkg = read(PI.manifest);
 
     // Assert
-    expect(pkg.files).toEqual(['extensions', 'lib', 'scripts', 'templates', 'LICENSE', 'README.md']);
+    expect(pkg.files).toEqual(['extensions', 'lib', 'scripts', 'skills', 'templates', 'LICENSE', 'README.md']);
     for (const path of pkg.files) expect(statSync(join(ROOT, 'pi', path), { throwIfNoEntry: false })).toBeDefined();
   });
 
@@ -402,15 +509,15 @@ describe('the Codex adapter', () => {
     expect(tools.read.output_token_limit).toBe(MAX_OUTPUT);
   });
 
-  // The model calls the tools as `mcp__<server>__<tool>`, and the rules name them with this prefix.
+  // The model calls the tools as `mcp__<server>__<tool>`, with each `-` of the server name as `_`.
   test(`should name the MCP server as the rules name its tools`, () => {
     // Arrange, Act
     const config = read(join('codex', '.mcp.json'));
-    const hook = readFileSync(join(ROOT, 'codex', 'session-start.sh'), 'utf8');
+    const rules = readFileSync(join(ROOT, 'codex', 'templates', 'INSTRUCTIONS.md'), 'utf8');
 
     // Assert
     expect(Object.keys(config.mcpServers)).toEqual(['agent-journal']);
-    expect(hook).toContain('tools=mcp__agent_journal__');
+    expect(rules).toContain('`mcp__agent_journal__write` tool');
   });
 });
 

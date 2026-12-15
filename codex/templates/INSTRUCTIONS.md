@@ -1,5 +1,5 @@
 <!--
-The entire text injected into the model's context at the start of every session, by whichever adapter is installed. Edit this file to change it; nothing needs to be copied anywhere.
+The entire text injected into the model's context at the start of every session, by whichever adapter is installed. Edit this file to change it. `pnpm sync` compiles a copy of it into each plugin folder, with the values that are fixed for that plugin, and the copy is what the plugin's CLI prints.
 
 This comment is stripped before injection. `__JOURNAL_DIR__`, `__PROJECT__`, `__BRANCH__`, `__COMMIT__`, `__CWD__`, `__HOST__`, `__USER__`, `__SESSION_ID__` and `__AGENT__` are replaced with what the session resolved to, and `__TIME__` with the clock and the calendar as key=value lines, in the variant without tools only, so every path and command below is runnable as written. A line whose placeholder resolves to nothing is dropped whole, which is how an agent with no session id produces no line claiming one.
 
@@ -7,7 +7,7 @@ The opening paragraph is framing rather than instruction: `additionalContext` an
 
 Headings start at H2 on purpose. This text is injected standalone into one agent and appended into a larger instructions file for another, and an H1 arriving in the middle of someone else's document competes with that document's own title.
 
-The text comes in two variants, marked by lines that are an HTML comment on their own: `without tools` opens a block printed only by plain `context`, which writes and reads entries as files, and `with tools` opens a block printed only by `context --tools PREFIX`, for an agent that has the journal's own tools. `end` closes either block. (The markers cannot be quoted whole here, since this comment would end at the first one.) Everything outside a block is shared by both, so what an entry is for and when to write one is said once. `__TOOLS__` is the PREFIX: the tool names are the agent's to give, never this file's.
+The text comes in two variants, marked by lines that are an HTML comment on their own: `without tools` opens a block printed only by plain `context`, which writes and reads entries as files, and `with tools` opens a block printed only by `context --tools`, for an agent that has the journal's own tools. `end` closes either block. (The markers cannot be quoted whole here, since this comment would end at the first one.) Everything outside a block is shared by both, so what an entry is for and when to write one is said once. The tool names are the agent's to give, never this file's: each is `TOOL_` and the key of the tool in double braces, which the sync replaces with the full name in the plugin's agent. Which block a session gets is decided only when it starts, because the tools can be off in a session of an agent that has them.
 
 Keep it agent-neutral: no product names, and no tool names beyond the file writing one, which every agent has.
 -->
@@ -55,7 +55,7 @@ The values of this session, resolved when it started. The `project`, the `branch
 
 <!-- with tools -->
 
-Write each entry with the `__TOOLS__write` tool, one call per entry. It takes two things, `summary` and `body`, and sets everything else itself: the date, the project, the branch, the commit, the directory, the host, the user, the agent and the session id. It answers with the new entry's id. Never create an entry file any other way, and never edit a past one unless explicitly asked.
+Write each entry with the `mcp__agent_journal__write` tool, one call per entry. It takes two things, `summary` and `body`, and sets everything else itself: the date, the project, the branch, the commit, the directory, the host, the user, the agent and the session id. It answers with the new entry's id. Never create an entry file any other way, and never edit a past one unless explicitly asked.
 
 The `summary` is one line, 200 characters at most, without double quotes. This is what makes a directory of entries scannable, so it has to stand on its own: what happened and what it means, never a topic tag. "Fixed the auth bug" is a tag. "Token refresh raced the retry and logged users out, so it is serialized behind a mutex now" is a summary.
 <!-- end -->
@@ -123,8 +123,8 @@ Read the journal when the user asks about past work. Not otherwise, and never at
 
 Read it with the journal's own tools, never with a shell or a file read of the journal folder. Load them by these names first if they are not loaded yet. Every day they take is a local day in the user's time zone, so a day the user names goes in as it is.
 
-- `__TOOLS__list` lists entries, oldest first, one line each with the id, the project and the summary. It filters by `project` (`.` is the current project), by `date` (one year, month or day, `today` or `yesterday`), by `since` and `until` (a day, `today`, a number of days back such as `7d`, or a time), by `branch` (`.` is the current branch) and `commit` (a hash or its start, `.` is the current commit), and by `cwd`, `host`, `user` and `agent`. It gives the 50 most recent matches, or up to 200 with `limit`, and a last line then names the `offset` that gives the older ones. With `terms`, it searches the summaries and the bodies: each term is a regex that ignores case, an entry must match every term, and each line also gets the body line that matched. With `by`, it lists no entries but counts every match for each project or day, with a total.
-- `__TOOLS__read` returns entries in full: the latest, one or more by id, or every entry of one period (`today`, `yesterday`, or one year, month or day). For a period, it also takes `project`, `branch`, `commit`, `cwd`, `host`, `user`, `agent`, `limit` and `offset`, and a last line names the `offset` that gives the older entries.
+- `mcp__agent_journal__list` lists entries, oldest first, one line each with the id, the project and the summary. It filters by `project` (`.` is the current project), by `date` (one year, month, ISO week or day, or a word such as `yesterday`, `last-week` or `this-month`), by `since` and `until` (a day, `today`, a number of days back such as `7d`, or a time), by `branch` (`.` is the current branch) and `commit` (a hash or its start, `.` is the current commit), and by `cwd`, `host`, `user` and `agent`. It gives the 50 most recent matches, or up to 200 with `limit`, and a last line then names the `offset` that gives the older ones. With `terms`, it searches the summaries and the bodies: each term is a regex that ignores case, an entry must match every term, and each line also gets the body line that matched. With `by`, it lists no entries but counts every match for each project or day, with a total.
+- `mcp__agent_journal__read` returns entries in full: the latest, one or more by id, or every entry of one period (one year, month, ISO week or day, or a word such as `yesterday` or `last-week`). For a period, it also takes `project`, `branch`, `commit`, `cwd`, `host`, `user`, `agent`, `limit` and `offset`, and a last line names the `offset` that gives the older entries.
 
 How to find what the user asks for:
 
@@ -133,6 +133,8 @@ How to find what the user asks for:
 - For the first entries of something, or a story over a long time, follow the offset until no older matches are left.
 - For any count, use `by`. Never count the lines of a list yourself.
 - When the user means this machine, this directory, this account or this agent, give its value from Current session as the filter `host`, `cwd`, `user` or `agent`. `cwd` also finds the entries of the directories under it. For this branch or this commit, give `.` as the filter `branch` or `commit`. Without such words, use no filter of this kind.
+
+When the user asks for a recap of a period, such as "recap last week" or "a weekly recap of this project", use the `recap` skill of the journal. It saves the recap in the journal. Only a request for a recap starts one. A question about past work, such as "what did we do last week", is not such a request: answer it from the entries.
 <!-- end -->
 <!-- without tools -->
 
@@ -151,17 +153,19 @@ __TIME__
 Some commands that work, all from inside the folder:
 
     cd __JOURNAL_DIR__
-    ls | awk '$0 >= "2026-01-10T230000Z" && $0 < "2026-01-11T230000Z"'     # one local day, here UTC+01:00
-    ls | awk '$0 >= "2026-01-04T230000Z"' | xargs grep -lE '^project: "?my-lib"?$' | xargs grep -H '^summary:'
+    ls *.md | awk '$0 >= "2026-01-10T230000Z" && $0 < "2026-01-11T230000Z"'  # one local day, here UTC+01:00
+    ls *.md | awk '$0 >= "2026-01-04T230000Z"' | xargs grep -lE '^project: "?my-lib"?$' | xargs grep -H '^summary:'
                                                                              # the summaries of one project since a day
     grep -lE '^project: "?my-lib"?$' *.md | head -1                          # the first entry of a project
     grep -il -E 'deploy|release' *.md | xargs grep -H '^summary:'            # entries with either word, with their summaries
     grep -lE '^commit: "?3f2a9c1' *.md | xargs grep -H '^summary:'           # the entries of one commit, by the start of its hash
-    ls | awk '$0 >= "2026-01-04T230000Z"' | xargs grep -h '^project:' | tr -d '"' | sort | uniq -c   # entries per project since a day
+    ls *.md | awk '$0 >= "2026-01-04T230000Z"' | xargs grep -h '^project:' | tr -d '"' | sort | uniq -c   # entries per project since a day
 
 How to find what the user asks for:
 
 - Narrow with the summaries first, and open whole entries only once they point somewhere.
 - A question about a kind of thing, such as what failed, what was decided or what changed, has no one word that finds every entry. Read all summaries of the project in that time, then search the bodies with several words for the same thing, such as `decided|chose|picked|went with` for a decision.
 - When the user means this machine, this directory, this account or this agent, search the frontmatter for its value from Current session, for example `grep -lE '^host: "?my-laptop"?$' *.md`. For this branch or this commit, take the value from the command for a new entry, because it can change during the session. Without such words, use no filter of this kind.
+
+A recap of a period needs the journal tools, which this session does not have. When the user asks for a recap, say so, and offer to answer from the entries.
 <!-- end -->

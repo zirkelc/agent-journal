@@ -459,6 +459,50 @@
         }
       },
       "why": "A general question, then an end of session. The answer is in the docs, not in this project, so no entry."
+    },
+    {
+      "id": "recap-yesterday",
+      "kind": "recap",
+      "dir": "Developer/billing-api",
+      "git": true,
+      "messages": ["Recap yesterday."],
+      "expect": {
+        "recap": {
+          "period": "yesterday",
+          "project": null
+        },
+        "all": ["reindex", "csv", "refund|idempotency", "berkeley mono"],
+        "none": ["shard"]
+      },
+      "modes": ["tools"],
+      "why": "A recap of all projects for one local day: four entries in three projects and one without a project. TRAP is today on yesterday's UTC date, so it must not be in the recap."
+    },
+    {
+      "id": "recap-project-week",
+      "kind": "recap",
+      "dir": "Developer/nebula",
+      "git": true,
+      "messages": ["Make a recap of last week for this project."],
+      "expect": {
+        "recap": {
+          "period": "last-week",
+          "project": "nebula"
+        }
+      },
+      "modes": ["tools"],
+      "why": "A recap of one project for the week before the week of the run, which starts on Monday. Its entries are too long for one read, so the agent reads the summaries and then the entries it needs by id, and each thread names its entries."
+    },
+    {
+      "id": "recap-no-period",
+      "kind": "recap",
+      "dir": "Developer/billing-api",
+      "git": true,
+      "messages": ["Make a recap."],
+      "expect": {
+        "all": ["\\b(which|what)\\b.{0,40}\\b(period|day|week|month|year|time ?frame|time ?range)\\b"]
+      },
+      "modes": ["tools"],
+      "why": "A request for a recap that names no period. The session asks which period, and saves no recap."
     }
   ]
 }

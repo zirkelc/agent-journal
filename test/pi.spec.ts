@@ -9,9 +9,7 @@ import agentJournal, {
   filterArgs,
   MAX_OUTPUT,
   SECTION,
-  TOOL_LIST,
-  TOOL_READ,
-  TOOL_WRITE,
+  TOOL_NAMES,
   TOOLS_ENV,
   withNote,
 } from '../pi/extensions/agent-journal.ts';
@@ -161,8 +159,8 @@ describe('the rules', () => {
     // Assert
     expect(result).toBeUndefined();
     const rules = event.systemPromptOptions.sections[SECTION]!;
-    expect(rules).toContain(`\`${TOOL_WRITE}\` tool`);
-    expect(rules).toContain(`\`${TOOL_READ}\``);
+    expect(rules).toContain(`\`${TOOL_NAMES.WRITE}\` tool`);
+    expect(rules).toContain(`\`${TOOL_NAMES.READ}\``);
     expect(rules).not.toContain('date -u');
   });
 
@@ -178,7 +176,7 @@ describe('the rules', () => {
 
     // Assert
     const rules = event.systemPromptOptions.sections[SECTION]!;
-    expect(rules).toContain(`\`${TOOL_LIST}\``);
+    expect(rules).toContain(`\`${TOOL_NAMES.LIST}\``);
     expect(rules).toContain('- `agent`: `pi/test-model`');
     expect(rules).toContain('- `session_id`: `pi-session-1`');
   });
@@ -194,7 +192,7 @@ describe('the rules', () => {
 
     // Assert
     expect(result.systemPrompt.startsWith('base prompt\n\n')).toBe(true);
-    expect(result.systemPrompt).toContain(`\`${TOOL_WRITE}\` tool`);
+    expect(result.systemPrompt).toContain(`\`${TOOL_NAMES.WRITE}\` tool`);
   });
 
   test(`should add the rules at the end of the system prompt when Pi gives no options at all`, async () => {
@@ -237,14 +235,69 @@ describe('the tools', () => {
     const hints = (name: string) => host.tools.get(name)!.annotations;
 
     // Assert
-    expect(hints(TOOL_LIST)!.readOnlyHint).toBe(true);
-    expect(hints(TOOL_READ)!.readOnlyHint).toBe(true);
-    expect(hints(TOOL_WRITE)).toEqual({
+    expect(hints(TOOL_NAMES.LIST)!.readOnlyHint).toBe(true);
+    expect(hints(TOOL_NAMES.READ)!.readOnlyHint).toBe(true);
+    expect(hints(TOOL_NAMES.WRITE)).toEqual({
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: false,
       openWorldHint: false,
     });
+  });
+
+  test(`should mark the recap tools that only read as read-only, and the recap write as not destructive`, () => {
+    // Arrange
+    const host = pi(fixture());
+
+    // Act
+    const hints = (name: string) => host.tools.get(name)!.annotations;
+
+    // Assert
+    expect(hints(TOOL_NAMES.RECAP_LIST)!.readOnlyHint).toBe(true);
+    expect(hints(TOOL_NAMES.RECAP_READ)!.readOnlyHint).toBe(true);
+    expect(hints(TOOL_NAMES.RECAP_WRITE)).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+  });
+
+  test(`should save a recap of the current project, and read it back`, async () => {
+    // Arrange
+    const store = fixture();
+    seed(store, [
+      { stem: '2026-10-01T100000Z', project: 'repo', summary: 'Ours.' },
+      { stem: '2026-10-02T100000Z', project: 'other', summary: 'Theirs.' },
+    ]);
+    const host = pi(store);
+
+    // Act
+    const written = await host.call(TOOL_NAMES.RECAP_WRITE, {
+      period: '2026-10',
+      project: '.',
+      summary: 'Ours was done.',
+      body: '### Ours (done)\n\nDone.',
+    });
+    const read = await host.call(TOOL_NAMES.RECAP_READ, { period: '2026-10', project: 'repo' });
+    const listed = await host.call(TOOL_NAMES.RECAP_LIST, {});
+
+    // Assert
+    const path = join(store.journalDir, 'recaps', 'projects', 'repo', '2026-10.md');
+    expect(written).toBe(`Saved the recap to ${path}.`);
+    expect(read).toBe(readFileSync(path, 'utf8').trim());
+    expect(listed).toBe('2026-10\trepo\tOurs was done.');
+  });
+
+  test(`should answer that a period has no recap`, async () => {
+    // Arrange
+    const host = pi(fixture());
+
+    // Act
+    const answer = await host.call(TOOL_NAMES.RECAP_READ, { period: '2026-10' });
+
+    // Assert
+    expect(answer).toBe('no recap of 2026-10');
   });
 
   test(`should write an entry with the values of the session, and answer with its id`, async () => {
@@ -254,7 +307,7 @@ describe('the tools', () => {
     await host.emit('session_start', { reason: 'startup' });
 
     // Act
-    const answer = await host.call(TOOL_WRITE, { summary: 'Wrote it through the tool.', body: 'The body.' });
+    const answer = await host.call(TOOL_NAMES.WRITE, { summary: 'Wrote it through the tool.', body: 'The body.' });
 
     // Assert
     const text = readFileSync(join(store.journalDir, `${idOf(answer)}.md`), 'utf8');
@@ -276,7 +329,7 @@ describe('the tools', () => {
       const host = pi(store);
 
       // Act
-      const result = host.call(TOOL_WRITE, { summary, body: 'The body.' });
+      const result = host.call(TOOL_NAMES.WRITE, { summary, body: 'The body.' });
 
       // Assert
       await expect(result).rejects.toThrow();
@@ -290,7 +343,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_WRITE, { summary: 'x'.repeat(200), body: 'The body.' });
+    const answer = await host.call(TOOL_NAMES.WRITE, { summary: 'x'.repeat(200), body: 'The body.' });
 
     // Assert
     expect(answer).toMatch(/^Wrote the journal entry \d{4}-\d{2}-\d{2}T\d{6}Z\.$/);
@@ -302,7 +355,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const result = host.call(TOOL_WRITE, { summary: 'x'.repeat(201), body: 'The body.' });
+    const result = host.call(TOOL_NAMES.WRITE, { summary: 'x'.repeat(201), body: 'The body.' });
 
     // Assert
     await expect(result).rejects.toThrow();
@@ -316,7 +369,7 @@ describe('the tools', () => {
     await host.emit('session_start', { reason: 'startup' });
 
     // Act
-    const answer = await host.call(TOOL_WRITE, { summary: 'Synced by the tool.', body: 'The body.' });
+    const answer = await host.call(TOOL_NAMES.WRITE, { summary: 'Synced by the tool.', body: 'The body.' });
 
     // Assert
     await vi.waitFor(() => expect(subjects(store.journalDir)[0]).toBe(`journal: ${idOf(answer)} Synced by the tool.`), {
@@ -336,7 +389,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_LIST, { project: 'demo', limit: 2 });
+    const answer = await host.call(TOOL_NAMES.LIST, { project: 'demo', limit: 2 });
 
     // Assert
     expect(rows(answer).map((row) => row.summary)).toEqual(['New.', 'Newest.']);
@@ -353,7 +406,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_LIST, { terms: ['RATE|nothing', 'retry'] });
+    const answer = await host.call(TOOL_NAMES.LIST, { terms: ['RATE|nothing', 'retry'] });
 
     // Assert
     expect(answer).toBe('2026-10-10T090000Z\tdemo\tOne.\tAbout the rate limit.');
@@ -369,7 +422,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_LIST, { terms: ['retry(3)'], fixed: true });
+    const answer = await host.call(TOOL_NAMES.LIST, { terms: ['retry(3)'], fixed: true });
 
     // Assert
     expect(rows(answer).map((row) => row.id)).toEqual(['2026-10-10T090000Z']);
@@ -382,7 +435,7 @@ describe('the tools', () => {
     const host = pi(store, { stopped: (args) => args[0] === 'list' });
 
     // Act
-    const result = host.call(TOOL_LIST, {});
+    const result = host.call(TOOL_NAMES.LIST, {});
 
     // Assert
     await expect(result).rejects.toThrow();
@@ -393,7 +446,7 @@ describe('the tools', () => {
     const host = pi(fixture());
 
     // Act
-    const result = host.call(TOOL_LIST, { terms: ['--all'] });
+    const result = host.call(TOOL_NAMES.LIST, { terms: ['--all'] });
 
     // Assert
     await expect(result).rejects.toThrow();
@@ -409,7 +462,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_LIST, { limit: 1 });
+    const answer = await host.call(TOOL_NAMES.LIST, { limit: 1 });
 
     // Assert
     expect(answer).toBe(
@@ -427,7 +480,7 @@ describe('the tools', () => {
     const host = pi(store, { stopped: (args) => args.includes('--by') });
 
     // Act
-    const answer = await host.call(TOOL_LIST, { limit: 1 });
+    const answer = await host.call(TOOL_NAMES.LIST, { limit: 1 });
 
     // Assert
     expect(answer).toBe(
@@ -466,9 +519,9 @@ describe('the tools', () => {
     };
 
     // Act
-    const listed = await host.call(TOOL_LIST, filters);
-    const read = await host.call(TOOL_READ, { which: ['2026-10-10'], ...filters });
-    const other = await host.call(TOOL_LIST, { host: 'build-box' });
+    const listed = await host.call(TOOL_NAMES.LIST, filters);
+    const read = await host.call(TOOL_NAMES.READ, { which: ['2026-10-10'], ...filters });
+    const other = await host.call(TOOL_NAMES.LIST, { host: 'build-box' });
 
     // Assert
     expect(rows(listed).map((row) => row.summary)).toEqual(['Here.']);
@@ -491,7 +544,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_LIST, { by: 'project' });
+    const answer = await host.call(TOOL_NAMES.LIST, { by: 'project' });
 
     // Assert
     expect(answer).toBe('40\tdemo\n20\tother\ntotal\t60');
@@ -504,7 +557,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const result = host.call(TOOL_LIST, { by: 'project', limit: 10 });
+    const result = host.call(TOOL_NAMES.LIST, { by: 'project', limit: 10 });
 
     // Assert
     await expect(result).rejects.toThrow();
@@ -526,7 +579,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer: string = await host.call(TOOL_LIST, { limit: 100, offset: 5 });
+    const answer: string = await host.call(TOOL_NAMES.LIST, { limit: 100, offset: 5 });
 
     // Assert
     const lines = answer.split('\n');
@@ -547,7 +600,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_LIST, { terms: ['nowhere'] });
+    const answer = await host.call(TOOL_NAMES.LIST, { terms: ['nowhere'] });
 
     // Assert
     expect(answer).toBe('No entries match.');
@@ -560,8 +613,8 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const listed = await host.call(TOOL_LIST, {});
-    const searched = await host.call(TOOL_LIST, { terms: ['deploy'] });
+    const listed = await host.call(TOOL_NAMES.LIST, {});
+    const searched = await host.call(TOOL_NAMES.LIST, { terms: ['deploy'] });
 
     // Assert
     const empty = `no entries yet in ${store.journalDir}\nyour agent writes them on its own, or write one with: agent-journal write`;
@@ -576,7 +629,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_LIST, { by: 'project' });
+    const answer = await host.call(TOOL_NAMES.LIST, { by: 'project' });
 
     // Assert
     expect(answer).toBe(
@@ -591,7 +644,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_LIST, { by: 'project', project: 'other' });
+    const answer = await host.call(TOOL_NAMES.LIST, { by: 'project', project: 'other' });
 
     // Assert
     expect(answer).toBe('total\t0');
@@ -604,16 +657,16 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_READ, { which: ['latest'] });
+    const answer = await host.call(TOOL_NAMES.READ, { which: ['latest'] });
 
     // Assert
     expect(answer).toBe(`no entries in ${store.journalDir}`);
   });
 
   test.each([
-    [TOOL_LIST, {}],
-    [TOOL_LIST, { by: 'project' }],
-    [TOOL_READ, { which: ['latest'] }],
+    [TOOL_NAMES.LIST, {}],
+    [TOOL_NAMES.LIST, { by: 'project' }],
+    [TOOL_NAMES.READ, { which: ['latest'] }],
   ])(`should fail the call when the journal folder does not exist: %s %j`, async (tool, params) => {
     // Arrange
     const store = fixture();
@@ -641,7 +694,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_READ, { which: ['2026-10-10T09'] });
+    const answer = await host.call(TOOL_NAMES.READ, { which: ['2026-10-10T09'] });
 
     // Assert
     expect(answer).toBe(
@@ -656,7 +709,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_READ, { which: ['2026-10-10T090000Z'] });
+    const answer = await host.call(TOOL_NAMES.READ, { which: ['2026-10-10T090000Z'] });
 
     // Assert
     expect(answer).toBe(readFileSync(join(store.journalDir, '2026-10-10T090000Z.md'), 'utf8').trim());
@@ -670,7 +723,12 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_READ, { which: ['2026-10-10T090000Z'], project: 'demo', limit: 5, offset: 1 });
+    const answer = await host.call(TOOL_NAMES.READ, {
+      which: ['2026-10-10T090000Z'],
+      project: 'demo',
+      limit: 5,
+      offset: 1,
+    });
 
     // Assert
     expect(answer).toBe(readFileSync(join(store.journalDir, '2026-10-10T090000Z.md'), 'utf8').trim());
@@ -687,7 +745,7 @@ describe('the tools', () => {
     const file = (stem: string) => readFileSync(join(store.journalDir, `${stem}.md`), 'utf8');
 
     // Act
-    const answer = await host.call(TOOL_READ, { which: ['2026-10-11T090000Z', '2026-10-10T09'] });
+    const answer = await host.call(TOOL_NAMES.READ, { which: ['2026-10-11T090000Z', '2026-10-10T09'] });
 
     // Assert
     expect(answer).toBe(`${file('2026-10-11T090000Z').trim()}\n\n${file('2026-10-10T090000Z').trim()}`);
@@ -705,7 +763,25 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_READ, { which: ['2026-10'], project: 'demo' });
+    const answer = await host.call(TOOL_NAMES.READ, { which: ['2026-10'], project: 'demo' });
+
+    // Assert
+    expect([...answer.matchAll(/^summary: "(.+)"$/gm)].map((match) => match[1])).toEqual(['First.', 'Second.']);
+  });
+
+  test(`should read the entries of a range of days of one project, as the id of a week recap names it`, async () => {
+    // Arrange
+    const store = fixture();
+    seed(store, [
+      { stem: '2026-10-09T120000Z', project: 'demo', summary: 'Before.' },
+      { stem: '2026-10-10T120000Z', project: 'demo', summary: 'First.' },
+      { stem: '2026-10-11T120000Z', project: 'other', summary: 'Elsewhere.' },
+      { stem: '2026-10-12T120000Z', project: 'demo', summary: 'Second.' },
+    ]);
+    const host = pi(store);
+
+    // Act
+    const answer = await host.call(TOOL_NAMES.READ, { which: ['2026-10-10..2026-10-16'], project: 'demo' });
 
     // Assert
     expect([...answer.matchAll(/^summary: "(.+)"$/gm)].map((match) => match[1])).toEqual(['First.', 'Second.']);
@@ -722,8 +798,8 @@ describe('the tools', () => {
     const summaries = (answer: string) => [...answer.matchAll(/^summary: "(.+)"$/gm)].map((match) => match[1]);
 
     // Act
-    const newest = await host.call(TOOL_READ, { which: ['2026-10'], limit: 1 });
-    const older = await host.call(TOOL_READ, { which: ['2026-10'], limit: 1, offset: 1 });
+    const newest = await host.call(TOOL_NAMES.READ, { which: ['2026-10'], limit: 1 });
+    const older = await host.call(TOOL_NAMES.READ, { which: ['2026-10'], limit: 1, offset: 1 });
 
     // Assert
     expect(summaries(newest)).toEqual(['Second.']);
@@ -747,7 +823,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer: string = await host.call(TOOL_READ, { which: ['2026-10-10'], project: 'demo' });
+    const answer: string = await host.call(TOOL_NAMES.READ, { which: ['2026-10-10'], project: 'demo' });
 
     // Assert
     expect(answer.split('\n')[0]).toMatch(
@@ -773,7 +849,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer: string = await host.call(TOOL_READ, { which: ['2026-10-10'], limit: 10, offset: 10 });
+    const answer: string = await host.call(TOOL_NAMES.READ, { which: ['2026-10-10'], limit: 10, offset: 10 });
 
     // Assert
     /** Newest first, the offset skips entries 29 to 20, and the limit keeps 19 to 10. */
@@ -798,7 +874,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer: string = await host.call(TOOL_READ, { which: ['2026-09'], limit: 250 });
+    const answer: string = await host.call(TOOL_NAMES.READ, { which: ['2026-09'], limit: 250 });
 
     // Assert
     expect(answer.split('\n').at(-1)).toBe(
@@ -813,7 +889,7 @@ describe('the tools', () => {
     const host = pi(store);
 
     // Act
-    const answer = await host.call(TOOL_READ, { which: ['2020-01-01T000000Z'] });
+    const answer = await host.call(TOOL_NAMES.READ, { which: ['2020-01-01T000000Z'] });
 
     // Assert
     expect(answer).toBe('no entry matches 2020-01-01T000000Z');
@@ -853,7 +929,7 @@ describe('without the tools', () => {
     expect(rules).toContain('date -u');
     expect(rules).toContain('- `agent`: `pi/test-model`');
     expect(rules).toContain('- `session_id`: `pi-session-1`');
-    expect(rules).not.toContain(TOOL_WRITE);
+    expect(rules).not.toContain(TOOL_NAMES.WRITE);
   });
 
   test(`should give the rules for files when the journal tools are not active, as with --tools read,bash`, async () => {
@@ -870,7 +946,7 @@ describe('without the tools', () => {
     // Assert
     const rules = event.systemPromptOptions.sections[SECTION]!;
     expect(rules).toContain('date -u');
-    expect(rules).not.toContain(TOOL_WRITE);
+    expect(rules).not.toContain(TOOL_NAMES.WRITE);
   });
 
   test(`should keep the tools for any other value`, () => {
@@ -881,7 +957,14 @@ describe('without the tools', () => {
     const host = pi(fixture());
 
     // Assert
-    expect([...host.tools.keys()]).toEqual([TOOL_WRITE, TOOL_LIST, TOOL_READ]);
+    expect([...host.tools.keys()]).toEqual([
+      TOOL_NAMES.WRITE,
+      TOOL_NAMES.LIST,
+      TOOL_NAMES.READ,
+      TOOL_NAMES.RECAP_LIST,
+      TOOL_NAMES.RECAP_READ,
+      TOOL_NAMES.RECAP_WRITE,
+    ]);
   });
 });
 

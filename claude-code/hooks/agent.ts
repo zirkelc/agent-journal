@@ -1,6 +1,6 @@
 import type { ToolSpec } from 'claude-code';
-import { LIST_TOOL, READ_TOOL, WRITE_TOOL } from '../lib/tools.js';
-import { TOOL_LIST, TOOL_READ, TOOL_WRITE } from './names.js';
+import { LIST_TOOL, READ_TOOL, RECAP_LIST_TOOL, RECAP_READ_TOOL, RECAP_WRITE_TOOL, WRITE_TOOL } from '../lib/tools.js';
+import { TOOLS } from './names.js';
 
 /** How the agent's last line starts, the one that names the entries it used. */
 export const SOURCES_PREFIX = 'Sources:';
@@ -34,7 +34,7 @@ export const searchModelOf = (value: unknown): SearchModel =>
 export const AGENT_PROMPT = [
   'You answer one question about past work from the user’s journal, then stop.',
   '',
-  `You can only read the journal, with two tools: \`${TOOL_LIST}\` lists, searches or counts entries, and \`${TOOL_READ}\` returns entries in full. Each takes the filters the question’s context describes. For \`since\` and \`until\`, a value of a \`_since\` or \`_until\` key of the clock block works as it is (for today, \`local_today_since\` and \`local_today_until\`).`,
+  `You can only read the journal, with two tools: \`${TOOLS.LIST}\` lists, searches or counts entries, and \`${TOOLS.READ}\` returns entries in full. Each takes the filters the question’s context describes. For \`since\` and \`until\`, a value of a \`_since\` or \`_until\` key of the clock block works as it is (for today, \`local_today_since\` and \`local_today_until\`).`,
   '',
   'Answer in Markdown, short: a few sentences or a short list, the most relevant first. Describe the work, not the entries: no entry ids, dates as the reader says them (Monday, 1 October). When nothing in the journal answers the question, say so, and do not guess.',
   '',
@@ -75,9 +75,12 @@ export function questionPrompt(
  * name when it is asked about past work.
  */
 export const TOOL_SPECS: ReadonlyArray<ToolSpec> = [
-  { name: TOOL_LIST, ...LIST_TOOL, isDeferred: true },
-  { name: TOOL_READ, ...READ_TOOL, isDeferred: true },
+  { name: TOOLS.LIST, ...LIST_TOOL, isDeferred: true },
+  { name: TOOLS.READ, ...READ_TOOL, isDeferred: true },
+  { name: TOOLS.RECAP_LIST, ...RECAP_LIST_TOOL, isDeferred: true },
+  { name: TOOLS.RECAP_READ, ...RECAP_READ_TOOL, isDeferred: true },
+  { name: TOOLS.RECAP_WRITE, ...RECAP_WRITE_TOOL, isDeferred: true },
 ];
 
 /** The tool the main conversation writes an entry with. Writing is what every session does, so the schema stays in the prompt. */
-export const WRITE_SPEC: ToolSpec = { name: TOOL_WRITE, ...WRITE_TOOL, isDeferred: false };
+export const WRITE_SPEC: ToolSpec = { name: TOOLS.WRITE, ...WRITE_TOOL, isDeferred: false };

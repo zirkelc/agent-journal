@@ -1082,6 +1082,81 @@ describe('local days', () => {
     expect(yesterday).toEqual(['The 5th, first second.', 'The 5th, last second.']);
   });
 
+  test(`should take the local days of the zone in the config over the system's`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, BERLIN);
+    configure(store, ['set', 'timezone', 'Europe/Berlin']);
+
+    // Act
+    const listed = summaries(store, ['--date', '2026-08-05'], { TZ: 'UTC' });
+
+    // Assert
+    expect(listed).toEqual(['The 5th, first second.', 'The 5th, last second.']);
+  });
+
+  /** The ISO week 32 of 2026 runs from Monday the 3rd of August to Sunday the 9th, and week 31 ends on the 2nd. */
+  test(`should take an ISO week for --date`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, BERLIN);
+
+    // Act
+    const week = summaries(store, ['--date', '2026-W32']);
+    const before = summaries(store, ['--date', '2026-W31']);
+
+    // Assert
+    expect(week).toEqual([
+      'The 4th, last second.',
+      'The 5th, first second.',
+      'The 5th, last second.',
+      'The 6th, first second.',
+    ]);
+    expect(before).toEqual(['July, last second.', 'August, first second.']);
+  });
+
+  test(`should refuse a week that the year does not have`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, BERLIN);
+
+    // Act
+    const last = summaries(store, ['--date', '2026-W53']);
+    const after = fails(store, ['list', '--date', '2026-W54']);
+    const none = fails(store, ['list', '--date', '2026-W00']);
+    const short = fails(store, ['list', '--date', '2027-W53']);
+
+    // Assert
+    expect(last).toEqual([]);
+    expect(after.status).toBe(2);
+    expect(none.status).toBe(2);
+    expect(short.status).toBe(2);
+  });
+
+  test(`should take this and last week, month and year from the local clock`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, BERLIN);
+    /** Wednesday the 5th of August, in a locale whose weeks start on Monday. */
+    const now = { AGENT_JOURNAL_NOW: String(Date.parse('2026-08-05T12:00:00Z') / 1_000), LANG: 'de_DE.UTF-8' };
+
+    // Act
+    const thisWeek = summaries(store, ['--date', 'this-week'], now);
+    const lastWeek = summaries(store, ['--date', 'last-week'], now);
+    const thisMonth = summaries(store, ['--date', 'this-month'], now);
+    const lastMonth = summaries(store, ['--date', 'last-month'], now);
+    const thisYear = summaries(store, ['--date', 'this-year'], now);
+    const lastYear = summaries(store, ['--date', 'last-year'], now);
+
+    // Assert
+    expect(thisWeek.length).toBe(4);
+    expect(lastWeek).toEqual(['July, last second.', 'August, first second.']);
+    expect(thisMonth.length).toBe(5);
+    expect(lastMonth).toEqual(['July, last second.']);
+    expect(thisYear.length).toBe(6);
+    expect(lastYear).toEqual([]);
+  });
+
   test(`should refuse a --date with a time and point to read`, () => {
     // Arrange
     const store = fixture();
@@ -1408,6 +1483,21 @@ describe('read with a period', () => {
       'summary: "Reverted the cache key change."',
       'summary: "Tried a vhs tape for the demo."',
     ]);
+  });
+
+  test(`should take a week and the words for a period`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, TAGGED);
+    const now = { AGENT_JOURNAL_NOW: String(Date.parse('2026-08-04T12:00:00Z') / 1_000) };
+
+    // Act
+    const week = run(store, ['read', '2026-W32']);
+    const month = run(store, ['read', 'this-month'], { env: now });
+
+    // Assert
+    expect(summariesOf(week).length).toBe(4);
+    expect(summariesOf(month).length).toBe(4);
   });
 
   test(`should take the period as a local day`, () => {
@@ -2030,22 +2120,20 @@ describe('--cwd with wildcards', () => {
 });
 
 describe('options that list no longer takes', () => {
-  test.each([
-    [['list', 'cache', '--summary-only']],
-    [['list', '--count', 'project']],
-    [['list', '--session', 'aaaa']],
-    [['list', '--date', 'last-week']],
-  ])(`should refuse %j`, (args) => {
-    // Arrange
-    const store = fixture();
-    seed(store, TAGGED);
+  test.each([[['list', 'cache', '--summary-only']], [['list', '--count', 'project']], [['list', '--session', 'aaaa']]])(
+    `should refuse %j`,
+    (args) => {
+      // Arrange
+      const store = fixture();
+      seed(store, TAGGED);
 
-    // Act
-    const result = fails(store, args);
+      // Act
+      const result = fails(store, args);
 
-    // Assert
-    expect(result.status).toBe(2);
-  });
+      // Assert
+      expect(result.status).toBe(2);
+    },
+  );
 });
 
 describe('--date with a relative day', () => {

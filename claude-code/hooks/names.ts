@@ -1,3 +1,5 @@
+import { TOOL_PREFIXES, toolNamesOf } from '../lib/tools.js';
+
 /** The plugin's name, as its manifest declares it. */
 export const PLUGIN = 'agent-journal';
 
@@ -30,15 +32,17 @@ export const COMMAND_DESCRIPTION = IS_ASK_ON
 export const AGENT_NAME = 'search';
 export const AGENT_TYPE = `${PLUGIN}:${AGENT_NAME}`;
 
-/** The tools that read the journal, for the main conversation and the search agent, by short name. */
-export const TOOL_LIST = 'list';
-export const TOOL_READ = 'read';
-
-/** The tool the main conversation writes an entry with, by short name. */
-export const TOOL_WRITE = 'write';
+/**
+ * The journal tools, by short name: the mod registers them by these names, and
+ * the model calls them by their full names, with the prefix of the plugin.
+ */
+export { TOOLS } from '../lib/tools.js';
 
 /** What every tool name of the plugin starts with, as the model calls it. */
-export const TOOL_PREFIX = `mcp__${PLUGIN}__`;
+export const TOOL_PREFIX = TOOL_PREFIXES['claude-code'];
+
+/** The full name of each journal tool, as the model calls it. */
+export const TOOL_NAMES = toolNamesOf(TOOL_PREFIX);
 
 /**
  * The switch that turns the tools off, which the Pi extension reads too. The
@@ -47,11 +51,8 @@ export const TOOL_PREFIX = `mcp__${PLUGIN}__`;
  */
 export { isToolsOn, TOOLS_ENV } from '../lib/tools.js';
 
-/** A short tool name as the model calls it. */
-export const toolName = (name: string): string => `${TOOL_PREFIX}${name}`;
-
 /** Every tool name the search agent may call, and nothing else. */
-export const AGENT_TOOLS: ReadonlyArray<string> = [toolName(TOOL_LIST), toolName(TOOL_READ)];
+export const AGENT_TOOLS: ReadonlyArray<string> = [TOOL_NAMES.LIST, TOOL_NAMES.READ];
 
 /** What the agent must never have, whatever it inherits. */
 export const DENIED_TOOLS: ReadonlyArray<string> = ['Write', 'Edit', 'NotebookEdit', 'Bash'];

@@ -16,8 +16,16 @@ import {
   queryOf,
   READ_TOOL,
   readAnswer,
+  RECAP_LIST_TOOL,
+  RECAP_READ_TOOL,
+  RECAP_WRITE_TOOL,
+  recapListAnswer,
+  recapOf,
+  recapReadAnswer,
+  recapWriteAnswer,
   type Session,
   stringsOf,
+  TOOLS,
   TOOLS_ENV,
   WRITE_TOOL,
   writeArgs,
@@ -27,8 +35,9 @@ import {
 /**
  * The MCP server of Agent Journal for Codex.
  *
- * It gives the model three tools that write and read the journal: `write`,
- * `list` and `read`. Codex starts one server for each thread and speaks
+ * It gives the model the tools that write and read the journal (`write`,
+ * `list` and `read`) and its recaps (`recap_list`, `recap_read` and
+ * `recap_write`). Codex starts one server for each thread and speaks
  * JSON-RPC to it, one message on each line of stdin and stdout. The server
  * has no dependencies, because an install copies only the plugin folder and
  * runs no package manager. Node runs this file as it is and strips the types.
@@ -46,11 +55,6 @@ import {
 
 /** The CLI in this plugin, next to this folder. */
 export const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'agent-journal');
-
-/** The tool names, as the server gives them. Codex shows them to the model with the prefix of the server. */
-export const TOOL_WRITE = 'write';
-export const TOOL_LIST = 'list';
-export const TOOL_READ = 'read';
 
 /**
  * The capability that makes Codex send the sandbox state, with the directory
@@ -81,19 +85,31 @@ const MAX_BUFFER = 4 * 1_024 * 1_024;
  */
 export const INSTRUCTIONS = [
   "The user's journal: one small markdown file for each milestone of the work, which the agent writes itself.",
-  'Write an entry with `write` at each problem solved, piece of work finished, pivotal decision or a-ha moment of the main conversation, without asking. Never write an entry about the entry or about a session that did nothing worth remembering.',
-  'Use `list` and `read` when the user asks about past work: what was done, decided, tried or rejected, and why.',
+  `Write an entry with \`${TOOLS.WRITE}\` at each problem solved, piece of work finished, pivotal decision or a-ha moment of the main conversation, without asking. Never write an entry about the entry or about a session that did nothing worth remembering.`,
+  `Use \`${TOOLS.LIST}\` and \`${TOOLS.READ}\` when the user asks about past work: what was done, decided, tried or rejected, and why.`,
 ].join(' ');
 
-/** The annotations tell Codex that no call reaches the network, and that a write only adds a file. */
-const TOOLS = [
+/**
+ * The annotations tell Codex that no call reaches the network and that no
+ * call destroys data, so Codex asks for no approval. A write only adds a
+ * file. A recap write replaces the recap of its period, but a recap is made
+ * from the entries, which it never changes, so it can always be made again.
+ */
+const TOOL_DEFINITIONS = [
   {
-    name: TOOL_WRITE,
+    name: TOOLS.WRITE,
     ...WRITE_TOOL,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
-  { name: TOOL_LIST, ...LIST_TOOL, annotations: { readOnlyHint: true, openWorldHint: false } },
-  { name: TOOL_READ, ...READ_TOOL, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: TOOLS.LIST, ...LIST_TOOL, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: TOOLS.READ, ...READ_TOOL, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: TOOLS.RECAP_LIST, ...RECAP_LIST_TOOL, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: TOOLS.RECAP_READ, ...RECAP_READ_TOOL, annotations: { readOnlyHint: true, openWorldHint: false } },
+  {
+    name: TOOLS.RECAP_WRITE,
+    ...RECAP_WRITE_TOOL,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
 ];
 
 type Json = Record<string, unknown>;
@@ -234,14 +250,14 @@ export function journalServer(options: { env?: NodeJS.ProcessEnv } = {}) {
     const context = contextOf(input.meta);
     if (context.cwd) lastCwd = context.cwd;
     try {
-      const filters = name === TOOL_WRITE ? {} : queryOf(args);
+      const filters = name === TOOLS.WRITE ? {} : queryOf(args);
       /**
        * A call without the directory uses the one of an earlier call of the
        * thread. Without either, a new entry's project and a `.` filter would be
        * those of the directory the server runs in, but the other calls do not
        * depend on it.
        */
-      const isBound = name === TOOL_WRITE || isSessionBound(filters);
+      const isBound = name === TOOLS.WRITE || isSessionBound(filters);
       const cwd = context.cwd ?? lastCwd ?? (isBound ? undefined : homedir());
       if (!cwd) {
         return errorResult(
@@ -249,7 +265,7 @@ export function journalServer(options: { env?: NodeJS.ProcessEnv } = {}) {
         );
       }
       const run = (argv: Array<string>) => runCli({ args: argv, cwd, env });
-      if (name === TOOL_WRITE) {
+      if (name === TOOLS.WRITE) {
         if (context.isSubagent) return errorResult('Only the main conversation writes journal entries.');
         const session: Session = { cwd, sessionId: context.sessionId, agent: agentOf(context) };
         const summary = typeof args.summary === 'string' ? args.summary : '';
@@ -261,8 +277,16 @@ export function journalServer(options: { env?: NodeJS.ProcessEnv } = {}) {
         void isSyncOn(cwd).then((isOn) => (isOn ? sync() : undefined));
         return textResult(`Wrote the journal entry ${id}.`);
       }
-      if (name === TOOL_LIST) return textResult(await listAnswer({ query: filters, run }));
-      if (name === TOOL_READ) return textResult(await readAnswer({ which: stringsOf(args.which), filters, run }));
+      // A sync pushes a new recap as it pushes a new entry.
+      if (name === TOOLS.RECAP_WRITE) {
+        const text = await recapWriteAnswer({ recap: recapOf(args), run });
+        void isSyncOn(cwd).then((isOn) => (isOn ? sync() : undefined));
+        return textResult(text);
+      }
+      if (name === TOOLS.RECAP_LIST) return textResult(await recapListAnswer({ recap: recapOf(args), run }));
+      if (name === TOOLS.RECAP_READ) return textResult(await recapReadAnswer({ recap: recapOf(args), run }));
+      if (name === TOOLS.LIST) return textResult(await listAnswer({ query: filters, run }));
+      if (name === TOOLS.READ) return textResult(await readAnswer({ which: stringsOf(args.which), filters, run }));
       return errorResult(`Unknown journal tool: ${name}`);
     } catch (error) {
       if (error instanceof InputError || error instanceof CliError) return errorResult(error.message);
@@ -287,7 +311,7 @@ export function journalServer(options: { env?: NodeJS.ProcessEnv } = {}) {
       case 'ping':
         return reply({});
       case 'tools/list':
-        return reply({ tools: hasTools ? TOOLS : [] });
+        return reply({ tools: hasTools ? TOOL_DEFINITIONS : [] });
       case 'tools/call': {
         if (!hasTools) return reply(errorResult(`The journal tools are off (${TOOLS_ENV}).`));
         return reply(

@@ -85,12 +85,12 @@ describe('the rules', () => {
 });
 
 describe('the variant with tools', () => {
-  test(`should name the tools with the prefix, and leave out the file and the commands`, () => {
+  test(`should name the tools as the plugin folder's copy names them, and leave out the file and the commands`, () => {
     // Arrange
     const store = fixture();
 
     // Act
-    const rules = context(store, { sessionId: 'abc-123', extra: ['--tools', 'agent_journal_'] });
+    const rules = context(store, { sessionId: 'abc-123', extra: ['--tools'] });
 
     // Assert
     expect(rules).toContain('`agent_journal_write` tool');
@@ -98,7 +98,7 @@ describe('the variant with tools', () => {
     expect(rules).not.toContain('date -u');
     expect(rules).not.toContain('grep');
     expect(rules).not.toContain('<!--');
-    expect(rules).not.toContain('__TOOLS__');
+    expect(rules).not.toContain('{{');
   });
 
   test(`should list the branch and the commit of the session after the project`, () => {
@@ -135,7 +135,7 @@ describe('the variant with tools', () => {
     const agent = ['--agent', 'claude/claude-opus-5-5'];
 
     // Act
-    const tools = context(store, { ...session, extra: ['--tools', 'agent_journal_', ...agent] });
+    const tools = context(store, { ...session, extra: ['--tools', ...agent] });
     const files = context(store, { ...session, extra: agent });
 
     // Assert
@@ -164,10 +164,24 @@ describe('the variant with tools', () => {
     const rules = context(store);
 
     // Assert
-    expect(rules).not.toContain('__TOOLS__');
+    expect(rules).not.toContain('{{');
     expect(rules).not.toContain('write` tool. It takes');
     expect(rules).not.toContain('<!--');
     expect(rules).toContain('date -u +%Y-%m-%dT%H:%M:%SZ');
+  });
+
+  test(`should point to the recap skill only with the tools, and say without them that a recap needs them`, () => {
+    // Arrange
+    const store = fixture();
+
+    // Act
+    const plain = context(store);
+    const tools = context(store, { extra: ['--tools'] });
+
+    // Assert
+    expect(tools).toContain('use the `recap` skill of the journal');
+    expect(plain).not.toContain('use the `recap` skill of the journal');
+    expect(plain).toContain('A recap of a period needs the journal tools');
   });
 
   /**
@@ -182,7 +196,7 @@ describe('the variant with tools', () => {
 
     // Act
     const plain = context(store, { env });
-    const tools = context(store, { env, extra: ['--tools', 'agent_journal_'] });
+    const tools = context(store, { env, extra: ['--tools'] });
 
     // Assert
     expect(plain).toContain(`utc_yesterday_since=2026-10-04T22:00:00Z\nutc_yesterday_until=2026-10-05T21:59:59Z\n`);
@@ -195,7 +209,7 @@ describe('the variant with tools', () => {
 
     // Act
     const plain = context(store, { sessionId: 'abc-123' });
-    const tools = context(store, { sessionId: 'abc-123', extra: ['--tools', 'agent_journal_'] });
+    const tools = context(store, { sessionId: 'abc-123', extra: ['--tools'] });
 
     // Assert
     for (const shared of [
@@ -218,7 +232,7 @@ describe('the variant with tools', () => {
 
     // Act
     const plain = context(store);
-    const tools = context(store, { extra: ['--tools', 'agent_journal_'] });
+    const tools = context(store, { extra: ['--tools'] });
 
     // Assert
     expect(plain.includes('\n\n\n')).toBe(false);

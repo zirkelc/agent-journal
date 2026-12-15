@@ -289,6 +289,39 @@ describe('the first day of the week', () => {
     expect(values.local_week_start).toBe('Sunday');
   });
 
+  test.each([
+    ['America/New_York', 'Sunday', '2026-10-04T00:00:00-04:00'],
+    ['Europe/Berlin', 'Monday', '2026-10-05T00:00:00+02:00'],
+  ])(
+    `should take the country of the time zone %s when the locale names no region, and start on %s`,
+    (tz, day, since) => {
+      // Arrange
+      const store = fixture();
+
+      // Act
+      const values = resolve(store, store.repo, { now: '2026-10-05T16:10:02Z', locale: 'C.UTF-8', tz });
+
+      // Assert
+      expect(values.local_week_start).toBe(day);
+      expect(values.local_this_week_since).toBe(since);
+    },
+  );
+
+  test(`should take the region of the locale over the country of the time zone`, () => {
+    // Arrange
+    const store = fixture();
+
+    // Act
+    const values = resolve(store, store.repo, {
+      now: '2026-10-05T16:10:02Z',
+      locale: 'zz_US.UTF-8',
+      tz: 'Europe/Berlin',
+    });
+
+    // Assert
+    expect(values.local_week_start).toBe('Sunday');
+  });
+
   test(`should fall back to Monday when no region can be read`, () => {
     // Arrange
     const store = fixture();

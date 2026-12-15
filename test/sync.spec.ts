@@ -243,6 +243,32 @@ describe('sync', () => {
     ]);
   });
 
+  /** Entries have unique names, so only a recap, which each machine can write again, can conflict. */
+  test(`should keep the recap of this machine when another machine pushed the same recap first`, () => {
+    // Arrange
+    const store = fixture();
+    const origin = remote(store);
+    seed(store, [ENTRY]);
+    sync(store, ['init', origin]);
+    const other = join(store.home, 'other');
+    execFileSync('git', ['clone', '-q', '-b', branchOf(store), origin, other]);
+    mkdirSync(join(other, 'recaps'), { recursive: true });
+    writeFileSync(join(other, 'recaps', '2026-W41.md'), '---\nsummary: "Other machine."\n---\n');
+    git(other, 'add', '.');
+    git(other, 'commit', '-q', '-m', 'other');
+    git(other, 'push', '-q');
+    mkdirSync(join(store.journalDir, 'recaps'), { recursive: true });
+    writeFileSync(join(store.journalDir, 'recaps', '2026-W41.md'), '---\nsummary: "This machine."\n---\n');
+
+    // Act
+    const result = sync(store);
+
+    // Assert
+    expect(result.status).toBe(0);
+    expect(readFileSync(join(store.journalDir, 'recaps', '2026-W41.md'), 'utf8')).toContain('This machine.');
+    expect(git(origin, 'show', `${branchOf(store)}:recaps/2026-W41.md`)).toContain('This machine.');
+  });
+
   test(`should take in what another machine pushed, also when this one has nothing to push`, () => {
     // Arrange
     const store = fixture();

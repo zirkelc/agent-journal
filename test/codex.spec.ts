@@ -77,9 +77,13 @@ describe('the Codex MCP server', () => {
       ['write', false],
       ['list', true],
       ['read', true],
+      ['recap_list', true],
+      ['recap_read', true],
+      ['recap_write', false],
     ]);
     expect(tools.every((tool) => tool.annotations.openWorldHint === false)).toBe(true);
-    expect(tools[0]!.annotations.destructiveHint).toBe(false);
+    // Codex asks for approval before a destructive call, which a session without a UI cancels.
+    expect(tools.every((tool) => tool.annotations.destructiveHint !== true)).toBe(true);
   });
 
   test(`should list no tools when the switch turns them off`, async () => {
@@ -204,28 +208,31 @@ describe('the Codex MCP server', () => {
     expect((answer!.result as { instructions?: string }).instructions).toBe(undefined);
   });
 
-  test(`should list the summaries of a period whose entries are larger than the output buffer of the CLI`, async () => {
-    // Arrange
-    const store = fixture();
-    const body = 'x'.repeat(100_000);
-    seed(
-      store,
-      Array.from({ length: 50 }, (_, index) => ({
-        stem: `2026-10-01T10${String(index).padStart(2, '0')}00Z`,
-        project: 'repo',
-        summary: `Entry ${index}.`,
-        body,
-      })),
-    );
+  test.each([['2026-10'], ['2026-W40']])(
+    `should list the summaries of the period %s when its entries are larger than the output buffer of the CLI`,
+    async (period) => {
+      // Arrange
+      const store = fixture();
+      const body = 'x'.repeat(100_000);
+      seed(
+        store,
+        Array.from({ length: 50 }, (_, index) => ({
+          stem: `2026-10-01T10${String(index).padStart(2, '0')}00Z`,
+          project: 'repo',
+          summary: `Entry ${index}.`,
+          body,
+        })),
+      );
 
-    // Act
-    const result = await call(store, { name: 'read', args: { which: ['2026-10'] }, meta: metaOf({ cwd: store.repo }) });
+      // Act
+      const result = await call(store, { name: 'read', args: { which: [period] }, meta: metaOf({ cwd: store.repo }) });
 
-    // Assert
-    expect(result.isError).toBe(false);
-    expect(result.text).toContain('Their summaries follow; read the ones you need by id.');
-    expect(result.text).toContain('Entry 49.');
-  });
+      // Assert
+      expect(result.isError).toBe(false);
+      expect(result.text).toContain('Their summaries follow; read the ones you need by id.');
+      expect(result.text).toContain('Entry 49.');
+    },
+  );
 
   test(`should read the latest entry in full`, async () => {
     // Arrange
@@ -238,6 +245,55 @@ describe('the Codex MCP server', () => {
     // Assert
     expect(result.isError).toBe(false);
     expect(result.text).toBe('---\ndate: 2026-10-01T10:00:00Z\nproject: repo\nsummary: "Ours."\n---\n\nThe body.');
+  });
+
+  test(`should save a recap of the current project and read it back`, async () => {
+    // Arrange
+    const store = fixture();
+    seed(store, [
+      { stem: '2026-10-01T100000Z', project: 'repo', summary: 'Ours.' },
+      { stem: '2026-10-02T100000Z', project: 'other', summary: 'Theirs.' },
+    ]);
+    const meta = metaOf({ cwd: store.repo });
+
+    // Act
+    const written = await call(store, {
+      name: 'recap_write',
+      args: { period: '2026-10', project: '.', summary: 'Ours was done.', body: '### Ours (done)\n\nDone.' },
+      meta,
+    });
+    const read = await call(store, { name: 'recap_read', args: { period: '2026-10', project: 'repo' }, meta });
+
+    // Assert
+    const path = join(store.journalDir, 'recaps', 'projects', 'repo', '2026-10.md');
+    expect(written).toEqual({ text: `Saved the recap to ${path}.`, isError: false });
+    expect(read.isError).toBe(false);
+    expect(read.text).toBe(readFileSync(path, 'utf8').trim());
+    expect(frontmatter(read.text).count).toBe('1');
+  });
+
+  test(`should answer that a period has no recap, as an answer and not an error`, async () => {
+    // Arrange
+    const store = fixture();
+
+    // Act
+    const result = await call(store, { name: 'recap_read', args: { period: '2026-10' }, meta: metaOf() });
+
+    // Assert
+    expect(result).toEqual({ text: 'no recap of 2026-10', isError: false });
+  });
+
+  test(`should list the state of the recaps of a period`, async () => {
+    // Arrange
+    const store = fixture();
+    seed(store, [{ stem: '2026-10-01T100000Z', project: 'repo', summary: 'Ours.' }]);
+
+    // Act
+    const result = await call(store, { name: 'recap_list', args: { period: '2026-10' }, meta: metaOf() });
+
+    // Assert
+    expect(result.isError).toBe(false);
+    expect(result.text.split('\n\n')[1]).toBe('(all)\t1\tmissing\t\nrepo\t1\tmissing\t');
   });
 
   test(`should answer over stdio when Codex starts it with the launcher`, async () => {
@@ -262,6 +318,6 @@ describe('the Codex MCP server', () => {
     // Assert
     const answers = lines.map((line) => JSON.parse(line));
     expect(answers.map((answer) => answer.id)).toEqual([0, 1]);
-    expect(answers[1].result.tools.length).toBe(3);
+    expect(answers[1].result.tools.length).toBe(6);
   });
 });

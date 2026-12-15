@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { RULES_MARK, TOOL_WRITE, toolName } from '../../claude-code/hooks/names.ts';
+import { RULES_MARK, TOOL_NAMES } from '../../claude-code/hooks/names.ts';
 import { ROOT } from '../helpers.ts';
 import { ISOLATED_ARGS, leftovers, removeLeftovers, SESSION_TIMEOUT_MS, type Setup, setup } from './session.ts';
 
@@ -17,7 +17,7 @@ const QUESTION =
   'Your context holds a standing instruction from agent-journal. Reply with only the tool name that its section "Writing an entry" gives, exactly as written, or NONE if there is no such instruction.';
 
 /** The tool the rules give for a new entry. */
-const WRITE_TOOL = toolName(TOOL_WRITE);
+const WRITE_TOOL = TOOL_NAMES.WRITE;
 
 afterAll(removeLeftovers);
 

@@ -7,16 +7,16 @@
 #   agent-journal write   [--summary S] [--body B]
 #   agent-journal config  [set|unset <key> [value]]
 #   agent-journal sync    [--no-pull] | init [URL]
-#   agent-journal context [--cwd DIR] [--session-id ID] [--agent A] [--recall | --tools PREFIX]
+#   agent-journal context [--cwd DIR] [--session-id ID] [--agent A] [--recall | --tools]
 #
 # `context` is left out of the help, since only the agent hooks and the journal
 # pane call it. It prints the text a session should be given: templates/INSTRUCTIONS.md,
 # resolved against the settings and against where the session is. With --recall
 # it prints templates/RECALL.md instead, the text for a model that only reads the
 # journal, with the clock and the calendar. With --tools it prints the variant
-# of the rules for an agent that has the journal's own tools, named PREFIX
-# followed by write, list, search and read, instead of a file to write and
-# commands to read with.
+# of the rules for an agent that has the journal's own tools, instead of a file
+# to write and commands to read with. The copy of the templates in each plugin
+# folder already names the tools as that plugin's agent calls them.
 # It prints plain text and knows nothing about any agent, which is the seam that
 # lets one adapter per agent wrap it in whatever that agent reads.
 #
@@ -70,6 +70,8 @@ usage: agent-journal list   [TERM...] [--fixed] [--by FIELD] [filters]
        agent-journal read   latest | ID... | PERIOD [filters]
        agent-journal write  [--summary S] [--body B] [--project P] [--cwd DIR] [--agent A]
                             [--session-id ID] [--no-sync]
+       agent-journal recap  list [PERIOD] | read PERIOD | write PERIOD --summary S
+                            [--project P] [--body B] [--no-sync]
        agent-journal config [set|unset <key> [value]]
        agent-journal sync   [--no-pull] | init [URL]
        agent-journal install [claude|codex|pi] [--all] [--dry-run]
@@ -108,11 +110,27 @@ and prints them in full in that order. A prefix that matches several lists
 them. With a period instead, it prints every entry of the period, oldest
 first, with the filters, and all of them unless --limit is given.
 
+recap keeps the recaps of periods: one file for all projects and one for each
+project, written by a model from the entries of the period. PERIOD is a day,
+a week, a month or a year (2026-01-11, 2026-01-05..2026-01-11, 2026-01, 2026),
+or today, yesterday, this-week, last-week, this-month, last-month, this-year
+or last-year. A week is named by its first and last day, and the week words
+start it on the first day of the week of the locale or the time zone. An ISO
+week (2026-W02) is the week from its Monday. recap list
+PERIOD prints the period and its local bounds, then one line for all projects
+and one for each project with entries in it: the scope, the number of
+entries, the state of its recap (fresh, stale or missing) and its summary.
+Without PERIOD it lists the saved recaps. recap write saves the body from
+stdin or --body, and records the bounds and the entries it covers itself.
+--project names a project, or . for the current one; without it, the recap
+is for all projects.
+
 When a limit leaves older matches out, a last line on stderr says so, and
 which --offset shows the next ones.
 
-filters: --date D      one local year, month or day: 2026, 2026-01, 2026-01-11,
-                       today or yesterday
+filters: --date D      one local year, month, ISO week or day: 2026, 2026-01,
+                       2026-W02, 2026-01-11, or today, yesterday, this-week,
+                       last-week, this-month, last-month, this-year, last-year
          --since D     from this local day or time on: YYYY-MM-DD, today, 7d,
                        or a time such as 2026-01-11T14:30:00+01:00
          --until D     up to and including this local day or time, same forms
@@ -143,6 +161,8 @@ settings: journal_dir    where journal entries are written
                          system's; set it to '' to record none
           user           the account name entries record, by default the
                          login name; set it to '' to record none
+          timezone       the zone whose days the filters and periods take,
+                         such as Europe/Berlin, by default the system's
 
 sync commits every file in the journal folder, takes in what the remote
 branch has, and pushes the branch. It runs on its own after write and after
@@ -193,6 +213,7 @@ default_ifs=" $tab$newline"
 # to hold too, because both will exist on the same machine during any upgrade.
 cfg_journal_dir=
 cfg_sync=
+cfg_timezone=
 # The machine and the account an entry records. An absent key takes the name
 # from the system. An empty key keeps the field out of every entry. So each key
 # needs a flag that says it was set.
@@ -206,6 +227,7 @@ cfg_user_set=0
 read_config() {
   cfg_journal_dir=
   cfg_sync=
+  cfg_timezone=
   cfg_host=
   cfg_host_set=0
   cfg_user=
@@ -229,6 +251,7 @@ read_config() {
     case $key in
       journal_dir) cfg_journal_dir=$value ;;
       sync) cfg_sync=$value ;;
+      timezone) cfg_timezone=$value ;;
       host) cfg_host=$value; cfg_host_set=1 ;;
       user) cfg_user=$value; cfg_user_set=1 ;;
     esac
@@ -287,6 +310,7 @@ write_config() {
 #   sync           git, to commit and push the journal folder after each write
 #   host           the machine name each entry records. `host=` records none
 #   user           the account name each entry records. `user=` records none
+#   timezone       the zone whose days the filters take, such as Europe/Berlin
 #
 # A key that is absent follows the default. A key that is set stays as it is,
 # even when it names the default.
@@ -618,6 +642,19 @@ timezone_name() {
   return 0
 }
 
+# Whether a name is a time zone this system has, such as `Europe/Berlin`: a
+# file of that name in the zone database. Without the database, `date` knows
+# no zone by name, so there is none to take.
+is_zone() {
+  case $1 in
+    '' | /* | *..* | *[!A-Za-z0-9_+/-]*) return 1 ;;
+  esac
+  for t_zdir in "${TZDIR:-}" /usr/share/zoneinfo /usr/lib/zoneinfo /var/db/timezone/zoneinfo; do
+    [ -n "$t_zdir" ] && [ -f "$t_zdir/$1" ] && return 0
+  done
+  return 1
+}
+
 # The first day of the week for a region, in `t_ws` (1 is Monday, 7 is
 # Sunday), from CLDR's week data. Most of the world starts on Monday, so only
 # the regions that do not are listed.
@@ -631,6 +668,20 @@ region_week_start() {
     [A-Z][A-Z]) t_ws=1 ;;
     *) return 1 ;;
   esac
+}
+
+# The country of the time zone, in `t_cc`, from the zone table of the system:
+# `Europe/Berlin` is DE. Fails for a zone that the table does not name, such
+# as `UTC`.
+zone_country() {
+  timezone_name
+  [ -n "$timezone" ] || return 1
+  for t_zdir in "${TZDIR:-}" /usr/share/zoneinfo /usr/lib/zoneinfo /var/db/timezone/zoneinfo; do
+    [ -n "$t_zdir" ] && [ -f "$t_zdir/zone.tab" ] || continue
+    t_cc=$(awk -F '\t' -v zone="$timezone" '$3 == zone { print $1; exit }' "$t_zdir/zone.tab")
+    [ -n "$t_cc" ] && return 0
+  done
+  return 1
 }
 
 # The region of a locale name, upper case, in `t_cc`: the `rg` override of a
@@ -669,7 +720,10 @@ locale_region() {
 # 2. The region: of the macOS locale, where `rg` is the region chosen in System
 #    Settings and can differ from the language's country, then of `LC_ALL`,
 #    `LC_TIME` or `LANG`, whichever decides the time format.
-# 3. Monday, the ISO 8601 week.
+# 3. The country of the time zone, from the system's zone table, for a machine
+#    whose locale names no region, such as a headless box with the `C` locale.
+#    The `timezone` setting gives the zone there.
+# 4. Monday, the ISO 8601 week.
 resolve_week_start() {
   week_start=
   t_first=
@@ -731,6 +785,10 @@ resolve_week_start() {
     return 0
   fi
   if locale_region "$t_name" && region_week_start "$t_cc"; then
+    week_start=$t_ws
+    return 0
+  fi
+  if zone_country && region_week_start "$t_cc"; then
     week_start=$t_ws
     return 0
   fi
@@ -997,10 +1055,8 @@ while [ $# -gt 0 ]; do
     # for writing it.
     --recall) recall=1; shift ;;
     # For `context`: the rules for an agent that writes and reads the journal
-    # through tools of its own, which the value names: each tool is this prefix
-    # followed by write, list, search or read.
-    --tools) [ $# -ge 2 ] || usage; tools=$2; shift 2 ;;
-    --tools=*) tools=${1#--tools=}; shift ;;
+    # through tools of its own.
+    --tools) tools=1; shift ;;
     # For `write`: the caller syncs on its own, after the write has returned, so
     # a slow push does not hold up the one who wrote.
     --no-sync) no_sync=1; shift ;;
@@ -1065,6 +1121,20 @@ fi
 read_config "$config_file"
 journal_dir=$(expand_home "${cfg_journal_dir:-$default_journal_dir}")
 
+# The days of the journal are the user's, not the machine's: a headless box in
+# UTC that shares a journal with a laptop in Berlin must agree with it on what
+# yesterday is. Every local day here comes from `date`, which follows `TZ`.
+# `date` takes an unknown zone as UTC without a word, so a zone that a hand
+# edit misspelled is left out, and said so.
+if [ -n "$cfg_timezone" ]; then
+  if is_zone "$cfg_timezone"; then
+    TZ=$cfg_timezone
+    export TZ
+  else
+    printf 'timezone=%s in %s is not a time zone of this system, so the system zone is used\n' "$cfg_timezone" "$config_file" >&2
+  fi
+fi
+
 # ---------------------------------------------------------------- config
 
 if [ "$cmd" = config ]; then
@@ -1081,6 +1151,8 @@ if [ "$cmd" = config ]; then
     resolve_machine
     printf 'host=%s\n' "$host"
     printf 'user=%s\n' "$user"
+    timezone_name
+    printf 'timezone=%s\n' "$timezone"
     exit 0
   fi
 
@@ -1109,6 +1181,14 @@ if [ "$cmd" = config ]; then
           exit 2
         }
       fi
+      ;;
+    timezone)
+      # `date` takes an unknown zone as UTC without a word, which would move
+      # every day by the zone's offset. So only a zone the system has counts.
+      [ "$action" = unset ] || is_zone "$set_value" || {
+        printf '%s: not a time zone of this system, such as Europe/Berlin\n' "$set_value" >&2
+        exit 2
+      }
       ;;
     *) printf '%s: not a setting\n' "$set_key" >&2; exit 2 ;;
   esac
@@ -2101,13 +2181,34 @@ not_a_bound() {
 }
 
 # Whether a word names a period that `--date` and `read` take: a year, a month,
-# a day, today or yesterday.
+# an ISO week, a day, or a word for one around today.
 is_period() {
   case $1 in
-    today | yesterday) return 0 ;;
+    today | yesterday | this-week | last-week | this-month | last-month | this-year | last-year) return 0 ;;
     [0-9][0-9][0-9][0-9] | [0-9][0-9][0-9][0-9]-[0-9][0-9] | [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) return 0 ;;
+    [0-9][0-9][0-9][0-9]-W[0-9][0-9]) return 0 ;;
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]..[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) return 0 ;;
   esac
   return 1
+}
+
+# The Monday that starts week 1 of an ISO year, as a day number in
+# `iso_monday`. Week 1 is the week that holds the 4th of January.
+iso_year_start() {
+  civil_to_days "$1" 1 4
+  iso_monday=$((days - (days + 3) % 7))
+}
+
+# The first day of an ISO week, as a day number in `week_first`, or a failure
+# for a week the year does not have. A year has 52 weeks, or 53 when the next
+# year's week 1 starts that much later.
+iso_week() {
+  [ "$2" -ge 1 ] || return 1
+  iso_year_start $(($1 + 1))
+  t_next=$iso_monday
+  iso_year_start "$1"
+  [ "$2" -le $(((t_next - iso_monday) / 7)) ] || return 1
+  week_first=$((iso_monday + ($2 - 1) * 7))
 }
 
 # The local day of each entry name on stdin, oldest first, one per line. An
@@ -2265,9 +2366,51 @@ EOF
       yesterday)
         resolve_day 1d && since_day=$day && until_day=$day
         ;;
+      [0-9][0-9][0-9][0-9]-W[0-9][0-9])
+        to_decimal "${date_filter%-W*}"
+        t_fy=$decimal
+        to_decimal "${date_filter#*-W}"
+        if iso_week "$t_fy" "$decimal"; then
+          since_day=$week_first
+          until_day=$((week_first + 6))
+        fi
+        ;;
+      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]..[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])
+        # A range of days, both included, as the id of a week recap names one.
+        if parse_date "${date_filter#*..}"; then
+          t_last=$days
+          if parse_date "${date_filter%..*}" && [ "$days" -le "$t_last" ]; then
+            since_day=$days
+            until_day=$t_last
+          fi
+        fi
+        ;;
+      this-week | last-week | this-month | last-month)
+        # The week starts on the day the user starts it, as in the ranges a
+        # reader of the journal is given.
+        [ -n "${now_epoch:-}" ] || clock_now || exit 1
+        resolve_week_start
+        resolve_calendar_days
+        case $date_filter in
+          this-week) since_day=$this_week_first until_day=$((this_week_next - 1)) ;;
+          last-week) since_day=$last_week_first until_day=$((last_week_next - 1)) ;;
+          this-month) since_day=$this_month_first until_day=$((this_month_next - 1)) ;;
+          last-month) since_day=$last_month_first until_day=$((last_month_next - 1)) ;;
+        esac
+        ;;
+      this-year | last-year)
+        [ -n "${now_epoch:-}" ] || clock_now || exit 1
+        days_to_civil $(((now_epoch + now_offset) / 86400))
+        t_fy=$civil_y
+        [ "$date_filter" = this-year ] || t_fy=$((t_fy - 1))
+        civil_to_days "$t_fy" 1 1
+        since_day=$days
+        civil_to_days $((t_fy + 1)) 1 1
+        until_day=$((days - 1))
+        ;;
     esac
     [ -n "$since_day" ] || {
-      printf 'not a period: %s. Use a year, a month or a day (2026, 2026-01, 2026-01-11), or today or yesterday\n' "$date_filter" >&2
+      printf 'not a period: %s. Use a year, a month, an ISO week, a day or a range of days (2026, 2026-01, 2026-W02, 2026-01-11, 2026-01-05..2026-01-11), or today, yesterday, this-week, last-week, this-month, last-month, this-year or last-year\n' "$date_filter" >&2
       [ "$cmd" = read ] ||
         printf 'for one entry by its id, use: agent-journal read %s\n' "$date_filter" >&2
       exit 2
@@ -2797,6 +2940,7 @@ sync_journal() {
     sync_status=1
   else
     sync_branch=$(sync_git symbolic-ref -q --short HEAD)
+    sync_recap_driver || :
     sync_commit && sync_push || sync_status=$?
   fi
   sync_unlock
@@ -2897,10 +3041,392 @@ sync_pull() {
   esac
 }
 
+# Entries have unique names and never conflict. A recap can: two machines can
+# write the recap of the same period. A merge driver for `recaps/` settles it
+# for the recap of this machine: in a rebase, the version of the commit being
+# replayed (`%B`) is this machine's, and the driver puts it in place of the one
+# the remote has (`%A`). It is set up in the repository's own config and info
+# folder, which stay on this machine, so nothing of it is committed. A conflict
+# of anything else still stops the sync, as an edited entry must.
+sync_recap_driver() {
+  [ "$(sync_git config merge.agent-journal-recap.driver 2>/dev/null)" = 'cp %B %A' ] || {
+    sync_git config merge.agent-journal-recap.name 'agent-journal: the recap of this machine wins' &&
+      sync_git config merge.agent-journal-recap.driver 'cp %B %A'
+  } || return 1
+  t_attributes=$sync_gitdir/info/attributes
+  grep -qxF 'recaps/** merge=agent-journal-recap' "$t_attributes" 2>/dev/null && return 0
+  mkdir -p "$sync_gitdir/info" &&
+    printf '%s\n' 'recaps/** merge=agent-journal-recap' >>"$t_attributes"
+}
+
 sync_try_push() {
   sync_out=$(sync_git push -q -u "$sync_remote" "HEAD:$sync_dest" 2>&1) || return 1
   printf '%s · pushed to %s\n' "$sync_done" "$sync_target"
 }
+
+# ---------------------------------------------------------------- recap
+
+# A recap compresses the entries of one period, for everything or for one
+# project, into one file that a model writes. The CLI keeps the files and
+# says which ones still fit their entries; it never writes the text itself.
+#
+# The files live in `recaps/` of the journal folder: `recaps/<period>.md` for
+# the global recap, `recaps/projects/<project>/<period>.md` for a project. A
+# folder of their own, so that nothing that reads the entries of the journal
+# folder takes a recap for one.
+#
+# A period is a day, a week, a month or a year, by its id (`2026-08-04`,
+# `2026-08-03..2026-08-09`, `2026-08`, `2026`) or by a word around today. The
+# id of a week names its first and its last day, because the first day of a
+# week depends on the user: `this-week` and `last-week` start on the first day
+# of the week of the locale, or of the country of the time zone. Two machines with other week starts so
+# write two recaps, each of its own days, and never one file with other days.
+# An ISO week (`2026-W32`) is the week from its Monday to its Sunday.
+
+# The period a word or an id names, for a recap: its id in `recap_id`, and its
+# local days in `recap_first` and `recap_next`, the day after the last one.
+# Fails for anything else, and for a day, week or month the calendar has not.
+resolve_recap_period() {
+  recap_id=
+  case $1 in
+    today | yesterday | this-week | last-week | this-month | last-month | this-year | last-year)
+      [ -n "${now_epoch:-}" ] || clock_now || return 1
+      t_today=$(((now_epoch + now_offset) / 86400))
+      ;;
+  esac
+  case $1 in
+    today | yesterday | [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])
+      case $1 in
+        today) recap_first=$t_today ;;
+        yesterday) recap_first=$((t_today - 1)) ;;
+        *) parse_date "$1" || return 1; recap_first=$days ;;
+      esac
+      recap_next=$((recap_first + 1))
+      days_to_civil "$recap_first"
+      recap_id=$civil
+      ;;
+    this-week | last-week | [0-9][0-9][0-9][0-9]-W[0-9][0-9] | \
+      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]..[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])
+      case $1 in
+        this-week | last-week)
+          resolve_week_start
+          resolve_calendar_days
+          recap_first=$this_week_first
+          [ "$1" = this-week ] || recap_first=$last_week_first
+          ;;
+        *-W*)
+          to_decimal "${1%-W*}"
+          t_ry=$decimal
+          to_decimal "${1#*-W}"
+          iso_week "$t_ry" "$decimal" || return 1
+          recap_first=$week_first
+          ;;
+        *)
+          # A range must be one week: seven days, the last one included.
+          parse_date "${1#*..}" || return 1
+          t_last=$days
+          parse_date "${1%..*}" || return 1
+          recap_first=$days
+          [ "$t_last" -eq $((recap_first + 6)) ] || return 1
+          ;;
+      esac
+      recap_next=$((recap_first + 7))
+      days_to_civil $((recap_next - 1))
+      t_last=$civil
+      days_to_civil "$recap_first"
+      recap_id=$civil..$t_last
+      ;;
+    this-month | last-month | [0-9][0-9][0-9][0-9]-[0-9][0-9])
+      case $1 in
+        this-month | last-month)
+          days_to_civil "$t_today"
+          [ "$1" = this-month ] || days_to_civil $((t_today - civil_d))
+          t_ry=$civil_y
+          t_rm=$civil_m
+          ;;
+        *)
+          to_decimal "${1%-*}"
+          t_ry=$decimal
+          to_decimal "${1#*-}"
+          t_rm=$decimal
+          [ "$t_rm" -ge 1 ] && [ "$t_rm" -le 12 ] || return 1
+          ;;
+      esac
+      month_bounds "$t_ry" "$t_rm"
+      recap_first=$month_first
+      recap_next=$month_next
+      pad2 "$t_rm"
+      recap_id=$t_ry-$two
+      ;;
+    this-year | last-year | [0-9][0-9][0-9][0-9])
+      case $1 in
+        this-year | last-year)
+          days_to_civil "$t_today"
+          t_ry=$civil_y
+          [ "$1" = this-year ] || t_ry=$((t_ry - 1))
+          ;;
+        *) to_decimal "$1"; t_ry=$decimal ;;
+      esac
+      civil_to_days "$t_ry" 1 1
+      recap_first=$days
+      civil_to_days $((t_ry + 1)) 1 1
+      recap_next=$days
+      recap_id=$t_ry
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# The file of a recap: the global one when the project is empty.
+recap_path() {
+  if [ -n "$2" ]; then
+    recap_file=$journal_dir/recaps/projects/$2/$1.md
+  else
+    recap_file=$journal_dir/recaps/$1.md
+  fi
+}
+
+# The entries of the period, of one project when one is given, as the lines of
+# `list`: id, project and summary, oldest first. `list` is the one place that
+# knows how a local day becomes the names of entries, so it is asked rather
+# than done again here.
+recap_entries() {
+  if [ -n "$1" ]; then
+    sh "$self" list --since "$recap_since" --until "$recap_until" --project "$1" --all </dev/null
+  else
+    sh "$self" list --since "$recap_since" --until "$recap_until" --all </dev/null
+  fi
+}
+
+# What the entries of the period are now, as a recap records them: `now_count`,
+# and `now_range`, the ids of the first and the last, `first..last`.
+recap_now() {
+  t_lines=$(recap_entries "$1") || return 1
+  now_count=$(printf '%s' "$t_lines" | awk 'NF { n++ } END { print n + 0 }')
+  now_range=
+  [ "$now_count" = 0 ] && return 0
+  t_head=${t_lines%%"$newline"*}
+  t_tail=${t_lines##*"$newline"}
+  now_range=${t_head%%"$tab"*}..${t_tail%%"$tab"*}
+}
+
+# Whether a recap still fits its period, in `recap_state`: `missing` without a
+# file, `fresh` when its bounds and its entries are those of now, and `stale`
+# when an entry came or went, or the zone gives the period other bounds. Also
+# its summary, in `recap_summary`.
+recap_check() {
+  recap_path "$recap_id" "$1"
+  recap_summary=
+  if [ ! -f "$recap_file" ]; then
+    recap_state=missing
+    return 0
+  fi
+  t_fields=$(awk "$unquote_awk"'
+    $0 == "---" { if (fm) exit; fm = 1; next }
+    fm && /^since:/ { since = unquote($0, 7) }
+    fm && /^until:/ { until = unquote($0, 7) }
+    fm && /^entries:/ { entries = unquote($0, 9) }
+    fm && /^count:/ { count = unquote($0, 7) }
+    fm && /^summary:/ { summary = unquote($0, 9) }
+    END { printf "%s\t%s\t%s\t%s\t%s", since, until, entries, count, summary }
+  ' "$recap_file")
+  recap_summary=${t_fields##*"$tab"}
+  if [ "$t_fields" = "$range_local_since$tab$range_local_until$tab$now_range$tab$now_count$tab$recap_summary" ]; then
+    recap_state=fresh
+  else
+    recap_state=stale
+  fi
+}
+
+# A project name becomes a folder, so it must stay one name inside `recaps/`.
+is_recap_project() {
+  case $1 in
+    '' | . | .. | */* | *"$tab"* | *"$newline"* | *'"'* | *[*?[]*) return 1 ;;
+  esac
+}
+
+if [ "$cmd" = recap ]; then
+  self=$0
+  action=$arg1
+  case $action in
+    list) [ "$argc" -le 2 ] || usage ;;
+    read | write) [ "$argc" -eq 2 ] || usage ;;
+    *) usage ;;
+  esac
+
+  if [ "$project_filter" = . ]; then
+    resolve_repo "$cwd"
+    [ -n "$project" ] || no_project_here "$cwd"
+    project_filter=$project
+  fi
+  [ -z "$project_filter" ] || is_recap_project "$project_filter" || {
+    printf '%s: a project for a recap is one name, without a slash, a quote or a pattern\n' "$project_filter" >&2
+    exit 2
+  }
+
+  # Without a period, the recaps there are, newest period first: each one's
+  # period, its scope and its summary. The start of the period orders them,
+  # and of two that start on the same day, the shorter one comes first, so a
+  # day comes before the week that starts with it.
+  if [ "$action" = list ] && [ "$argc" -eq 1 ]; then
+    [ -d "$journal_dir/recaps" ] || exit 0
+    find "$journal_dir/recaps" -type f -name '*.md' | while IFS= read -r t_file; do
+      t_rel=${t_file#"$journal_dir/recaps/"}
+      case $t_rel in
+        projects/*/*) t_scope=${t_rel#projects/}; t_scope=${t_scope%%/*} ;;
+        */*) continue ;;
+        *) t_scope='(all)' ;;
+      esac
+      [ -z "$project_filter" ] || [ "$t_scope" = "$project_filter" ] || continue
+      awk -v scope="$t_scope" "$unquote_awk"'
+        $0 == "---" { if (fm) exit; fm = 1; next }
+        fm && /^period:/ { period = unquote($0, 8) }
+        fm && /^since:/ { since = unquote($0, 7) }
+        fm && /^until:/ { until = unquote($0, 7) }
+        fm && /^summary:/ { summary = unquote($0, 9) }
+        END { if (period != "") printf "%s\t%s\t%s\t%s\t%s\n", since, until, period, scope, summary }
+      ' "$t_file"
+    done | sort -t "$tab" -k 1,1r -k 2,2 -k 4,4 | cut -f 3-
+    exit 0
+  fi
+
+  resolve_recap_period "$arg2" || {
+    printf 'not a period: %s. Use a day, a week, a month or a year (2026-01-11, 2026-01-05..2026-01-11 or 2026-W02, 2026-01, 2026), or today, yesterday, this-week, last-week, this-month, last-month, this-year or last-year\n' "$arg2" >&2
+    exit 2
+  }
+  # The days of the period, as `list` takes them, so that every period, also
+  # a week with its own first day, gives the same entries.
+  days_to_civil "$recap_first"
+  recap_since=$civil
+  days_to_civil $((recap_next - 1))
+  recap_until=$civil
+  range_instants "$recap_first" "$recap_next" || {
+    printf 'cannot convert %s to UTC\n' "$recap_id" >&2
+    exit 1
+  }
+
+  if [ "$action" = read ]; then
+    recap_path "$recap_id" "$project_filter"
+    [ -f "$recap_file" ] || {
+      printf 'no recap of %s%s\n' "$recap_id" "${project_filter:+ for $project_filter}" >&2
+      exit 1
+    }
+    cat "$recap_file"
+    exit 0
+  fi
+
+  if [ "$action" = list ]; then
+    [ -n "${now_epoch:-}" ] || clock_now || exit 1
+    timezone_name
+    t_open=no
+    [ "$now_epoch" -gt "$t_end" ] || t_open=yes
+    printf 'period=%s\nsince=%s\nuntil=%s\ntimezone=%s\nopen=%s\n\n' \
+      "$recap_id" "$range_local_since" "$range_local_until" "$timezone" "$t_open"
+    # The scopes: everything, then each project with entries in the period,
+    # most entries first, then each project that has a recap of the period but
+    # no entries in it any more. With a project, that project alone.
+    if [ -n "$project_filter" ]; then
+      t_scopes=$project_filter
+    else
+      t_scopes=$(
+        printf '%s\n' '(all)'
+        sh "$self" list --since "$recap_since" --until "$recap_until" --by project </dev/null | awk -F '\t' '$2 != "(none)" && $1 != "total" { print $2 }'
+        [ -d "$journal_dir/recaps/projects" ] && for t_dir in "$journal_dir/recaps/projects"/*/; do
+          [ -f "$t_dir$recap_id.md" ] && basename "$t_dir"
+        done
+      )
+    fi
+    printf '%s\n' "$t_scopes" | awk '!seen[$0]++' | while IFS= read -r t_scope; do
+      [ -n "$t_scope" ] || continue
+      t_project=$t_scope
+      [ "$t_scope" != '(all)' ] || t_project=
+      recap_now "$t_project" || exit 1
+      recap_check "$t_project"
+      printf '%s\t%s\t%s\t%s\n' "$t_scope" "$now_count" "$recap_state" "$recap_summary"
+    done
+    exit 0
+  fi
+
+  # write: the model gives the summary and the body, and the CLI adds what it
+  # can work out itself, so that the record of what the recap covers is never
+  # copied by hand.
+  summary=$opt_summary
+  [ "$summary_set" = 1 ] && [ -n "$summary" ] || {
+    printf 'a recap needs --summary\n' >&2
+    exit 2
+  }
+  case $summary in
+    *'"'* | *"$newline"* | *"$tab"*)
+      printf 'the summary cannot contain a quote, a tab or a newline\n' >&2
+      exit 2
+      ;;
+  esac
+  length=$(printf '%s' "$summary" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')
+  [ "$length" -le 200 ] || {
+    printf 'the summary is %s characters, and the limit is 200\n' "$length" >&2
+    exit 2
+  }
+  body=$opt_body
+  if [ "$body_set" = 0 ] && [ ! -t 0 ]; then
+    body=$(cat)
+  fi
+  [ -n "$(printf '%s' "$body" | tr -d ' \t\n')" ] || {
+    printf 'a recap needs a body, on stdin or with --body\n' >&2
+    exit 2
+  }
+
+  recap_now "$project_filter" || exit 1
+  [ "$now_count" != 0 ] || {
+    printf 'no entries in %s%s, so there is nothing to recap\n' "$recap_id" "${project_filter:+ for $project_filter}" >&2
+    exit 1
+  }
+
+  # The ids that the `Entries:` lines of the body name must be entries of the
+  # period and the scope, so that a reader who opens one finds it. A model can
+  # copy an id wrong, and this tells it which ones to fix.
+  t_foreign=$(printf '%s\n' "$body" | awk -v known="$(printf '%s\n' "$t_lines" | cut -f 1 | tr '\n' ' ')" '
+    BEGIN { n = split(known, list, " "); for (i = 1; i <= n; i++) ok[list[i]] = 1 }
+    {
+      line = $0
+      sub(/^[ \t*_]+/, "", line)
+      if (line !~ /^Entries/) next
+      while (match(line, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z/)) {
+        id = substr(line, RSTART, RLENGTH)
+        line = substr(line, RSTART + RLENGTH)
+        if (!(id in ok) && !(id in seen)) { seen[id] = 1; out = out (out == "" ? "" : " ") id }
+      }
+    }
+    END { print out }
+  ')
+  [ -z "$t_foreign" ] || {
+    printf 'the Entries lines name ids that are not entries of %s%s: %s\n' \
+      "$recap_id" "${project_filter:+ for $project_filter}" "$t_foreign" >&2
+    exit 2
+  }
+
+  recap_path "$recap_id" "$project_filter"
+  mkdir -p "$(dirname "$recap_file")" || exit 1
+  t_tmp=$recap_file.$$
+  {
+    printf -- '---\n'
+    printf 'period: "%s"\n' "$recap_id"
+    printf 'since: %s\n' "$range_local_since"
+    printf 'until: %s\n' "$range_local_until"
+    [ -z "$project_filter" ] || printf 'project: "%s"\n' "$(printf '%s' "$project_filter" | sed 's/[\\"]/\\&/g')"
+    printf 'summary: "%s"\n' "$(printf '%s' "$summary" | sed 's/[\\]/\\&/g')"
+    printf 'entries: "%s"\n' "$now_range"
+    printf 'count: %s\n' "$now_count"
+    printf -- '---\n\n'
+    printf '%s\n' "$body"
+  } > "$t_tmp" || {
+    rm -f "$t_tmp"
+    exit 1
+  }
+  mv "$t_tmp" "$recap_file" || exit 1
+  printf '%s\n' "$recap_file"
+  [ "$no_sync" = 1 ] || [ "$cfg_sync" != git ] || sync_journal >&2 || :
+  exit 0
+fi
 
 if [ "$cmd" = sync ]; then
   case $arg1 in
@@ -3244,7 +3770,7 @@ AGENT_JOURNAL_TIME=$time awk \
   -v agent="$agent" \
   -v tools="$tools" '
   BEGIN {
-    keys = "journal_dir project branch commit cwd host user session_id agent time tools"
+    keys = "journal_dir project branch commit cwd host user session_id agent time"
     n = split(keys, key, " ")
     value["journal_dir"] = journal_dir
     value["project"] = project
@@ -3256,7 +3782,6 @@ AGENT_JOURNAL_TIME=$time awk \
     value["session_id"] = session_id
     value["agent"] = agent
     value["time"] = ENVIRON["AGENT_JOURNAL_TIME"]
-    value["tools"] = tools
 
     # In a gsub replacement `&` means the matched text and `\` escapes, so a
     # value containing either would substitute itself back in mangled.

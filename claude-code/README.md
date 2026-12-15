@@ -5,7 +5,7 @@
   <img src="../assets/claude-code-session-light.gif" alt="Claude Code writes a journal entry while the journal pane is open, and the entry appears at the top of the pane and is opened there. Then a new session opens the pane again and answers why an older decision was made, from the journal" />
 </picture>
 
-The Claude Code plugin of [Agent Journal](../README.md) is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) that Claude Code loads itself. It gives each session the rules for the journal and three tools to read and write it, opens the journal pane with `/agent-journal`, and syncs the journal with git when you turn sync on.
+The Claude Code plugin of [Agent Journal](../README.md) is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) that Claude Code loads itself. It gives each session the rules for the journal and the tools to read and write it, a `recap` skill that saves recaps of a period, opens the journal pane with `/agent-journal`, and syncs the journal with git when you turn sync on.
 
 > [!NOTE]
 > This page describes only the Claude Code plugin. For the entry format, the configuration, git sync and the CLI, see the [main README](../README.md).
@@ -34,13 +34,14 @@ Then restart Claude Code or run `/reload-plugins` to load the new version.
 
 ## Tools
 
-The model reads and writes the journal with three tools of the plugin. They are the same tools that the Pi extension gives:
+The model reads and writes the journal with the tools of the plugin. They are the same tools that the Pi extension gives:
 
 - `list` lists entries by project, date, directory, host, user or agent, searches the summaries and bodies with regex terms, and counts the matches per project, day, host, user or agent.
-- `read` returns entries in full: the latest, one or more by ID, or all the entries of a day, a month or a year.
+- `read` returns entries in full: the latest, one or more by ID, or all the entries of a day, an ISO week, a month or a year.
 - `write` adds one entry. The model gives only the summary and the body. The tool sets the date, the project, the directory, the host, the user, the agent and the session.
+- `recap_list`, `recap_read` and `recap_write` show the state of the recaps of a period, read one, and save one. The tool sets the bounds of the period, the range of its entries and their number.
 
-Only the main conversation can use `write`. The rules name the tools, so the model loads `list` and `read` only when you ask about past work.
+Only the main conversation can use `write`. The rules name the tools, so the model loads `list` and `read` only when you ask about past work. The `recap` skill runs in a forked subagent with its own model, and that subagent loads the recap tools and saves the recap with `recap_write`.
 
 ## Permissions
 
@@ -104,5 +105,5 @@ When sync is on (see [Git sync](../README.md#git-sync) for the setup), the plugi
 - **Reads.** The plugin reads the conversation only to find out whether the journal rules are already in it. It looks for the mark that starts the rules and reads nothing else from the messages. Through the script, it reads `~/.config/agent-journal/config` and the journal folder. It also looks up the plugin's own folder to find the script.
 - **Sends.** The plugin sends no text from the conversation anywhere. The rules go into your own session, as a hidden message or as context of your prompt.
 - **Hooks.** The plugin adds the rules to a prompt's context when the conversation does not have them. It watches calls of the Write tool that write into the journal folder, to refresh the pane and to start a sync. It does not change those calls.
-- **Tools.** The plugin gives the model the three tools in [Tools](#tools), and it answers their calls itself: it runs `scripts/agent-journal` with `write`, `list` or `read` and gives back the output. It answers no other tool.
+- **Tools.** The plugin gives the model the tools in [Tools](#tools), and it answers their calls itself: it runs `scripts/agent-journal` with `write`, `list`, `read` or `recap` and gives back the output. It answers no other tool.
 - **Agents.** The plugin starts no agent in this version. It has the code for a search agent, but that agent is off. If it were on, the agent would get only your question and the `list` and `read` tools. It could not write, edit or run commands.

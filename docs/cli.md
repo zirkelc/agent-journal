@@ -7,6 +7,7 @@ The CLI is installed as `agent-journal` and as the short name `aj` by the [shell
 | [`aj list`](#aj-list)       | list entries, search or count them                                           |
 | [`aj read`](#aj-read)       | print entries in full, by ID or by period                                    |
 | [`aj write`](#aj-write)     | add an entry yourself                                                        |
+| [`aj recap`](#aj-recap)     | list, read and save the recaps of a period                                   |
 | [`aj config`](#aj-config)   | read and change the settings                                                 |
 | [`aj sync`](#aj-sync)       | commit the journal folder and push it, see [Git sync](../README.md#git-sync) |
 | [`aj install`](#aj-install) | find the agents on this machine and wire each one up                         |
@@ -129,11 +130,11 @@ aj read latest | ID... | PERIOD [filters]
 
 Prints entries in full.
 
-| argument | description                                                                                                                                                                                      |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `latest` | the most recent entry                                                                                                                                                                            |
-| `ID...`  | one or more IDs, each whole or a prefix that matches one entry. The entries are printed in the order given                                                                                       |
-| `PERIOD` | every entry of a period, oldest first: `today`, `yesterday`, `2026`, `2026-10` or `2026-10-22`. It takes the [filters](#filters), and prints every entry of the period unless `--limit` is given |
+| argument | description                                                                                                                                                                                                                                   |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `latest` | the most recent entry                                                                                                                                                                                                                         |
+| `ID...`  | one or more IDs, each whole or a prefix that matches one entry. The entries are printed in the order given                                                                                                                                    |
+| `PERIOD` | every entry of a period, oldest first: any value that [`--date`](#filters) takes, such as `yesterday`, `last-week`, `2026-10` or `2026-W43`. It takes the [filters](#filters), and prints every entry of the period unless `--limit` is given |
 
 `read` needs one of these. With no argument it is a usage error, so that `aj read $(aj list csv | cut -f1)` prints nothing when nothing matched. Two entries are separated by one blank line. A prefix that matches several entries is an error, and `read` then lists those entries so that you can select one. When one of several IDs is not found, `read` prints nothing and exits with `1`. You can give a period or IDs, but not the two together, and IDs take no filters: an ID names its entry, so a filter could only hide it.
 
@@ -173,25 +174,25 @@ aj read 2026-10 --limit 3
 
 `aj list` and `aj read` with a period take these filters. Two or more filters together select the entries that match all of them.
 
-| filter      | value                                                    | description                                                                                                                                                                                                            |
-| ----------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--date`    | `2026`, `2026-01`, `2026-01-11`, `today`, `yesterday`    | one year, month or day                                                                                                                                                                                                 |
-| `--since`   | `2026-01-11`, `today`, `7d`, `2026-01-11T14:30:00+01:00` | from this day or time on                                                                                                                                                                                               |
-| `--until`   | same forms                                               | up to and including this day or time                                                                                                                                                                                   |
-| `--project` | a project name or a pattern, or `.` for here             | entries filed under one project, across all its worktrees. `.` names the repository of the current directory the same way the session-start hook does, and fails outside a repository                                  |
-| `--branch`  | a branch name or a pattern, or `.` for here              | entries written on one branch. `.` is the branch checked out in the current directory, and fails on a detached HEAD or outside a repository                                                                            |
-| `--commit`  | a commit hash or the start of one, or `.` for here       | entries written at one commit. A shorter hash matches every commit that starts with it, in any case. `.` is the commit checked out in the current directory, and fails before the first commit or outside a repository |
-| `--cwd`     | a directory or a pattern, or `.` for here                | one directory and every directory under it                                                                                                                                                                             |
-| `--host`    | a machine name or a pattern                              | entries written on one machine, as the `host` field records it                                                                                                                                                         |
-| `--user`    | an account name or a pattern                             | entries written by one account, as the `user` field records it                                                                                                                                                         |
-| `--agent`   | `claude`, `opus-*` or `claude/opus-5-5`                  | entries of one agent, of one model, or of both. A value without a slash matches the agent name or the model, so `claude` and `opus-*` both work                                                                        |
-| `--limit`   | a number, default `20`                                   | how many of the most recent to print                                                                                                                                                                                   |
-| `--offset`  | a number, default `0`                                    | skip this many of the most recent first, to page back through older entries                                                                                                                                            |
-| `--all`     |                                                          | no limit                                                                                                                                                                                                               |
+| filter      | value                                                                 | description                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--date`    | `2026`, `2026-01`, `2026-W02`, `2026-01-11`, `yesterday`, `last-week` | one year, month, ISO week or day, or a word for one around today: `today`, `yesterday`, `this-week`, `last-week`, `this-month`, `last-month`, `this-year` or `last-year`. A week id is an ISO week, which starts on Monday. The words `this-week` and `last-week` start the week on the first day of the week of your locale, or of the country of the time zone when the locale names no region |
+| `--since`   | `2026-01-11`, `today`, `7d`, `2026-01-11T14:30:00+01:00`              | from this day or time on                                                                                                                                                                                                                                                                                                                                                                         |
+| `--until`   | same forms                                                            | up to and including this day or time                                                                                                                                                                                                                                                                                                                                                             |
+| `--project` | a project name or a pattern, or `.` for here                          | entries filed under one project, across all its worktrees. `.` names the repository of the current directory the same way the session-start hook does, and fails outside a repository                                                                                                                                                                                                            |
+| `--branch`  | a branch name or a pattern, or `.` for here                           | entries written on one branch. `.` is the branch checked out in the current directory, and fails on a detached HEAD or outside a repository                                                                                                                                                                                                                                                      |
+| `--commit`  | a commit hash or the start of one, or `.` for here                    | entries written at one commit. A shorter hash matches every commit that starts with it, in any case. `.` is the commit checked out in the current directory, and fails before the first commit or outside a repository                                                                                                                                                                           |
+| `--cwd`     | a directory or a pattern, or `.` for here                             | one directory and every directory under it                                                                                                                                                                                                                                                                                                                                                       |
+| `--host`    | a machine name or a pattern                                           | entries written on one machine, as the `host` field records it                                                                                                                                                                                                                                                                                                                                   |
+| `--user`    | an account name or a pattern                                          | entries written by one account, as the `user` field records it                                                                                                                                                                                                                                                                                                                                   |
+| `--agent`   | `claude`, `opus-*` or `claude/opus-5-5`                               | entries of one agent, of one model, or of both. A value without a slash matches the agent name or the model, so `claude` and `opus-*` both work                                                                                                                                                                                                                                                  |
+| `--limit`   | a number, default `20`                                                | how many of the most recent to print                                                                                                                                                                                                                                                                                                                                                             |
+| `--offset`  | a number, default `0`                                                 | skip this many of the most recent first, to page back through older entries                                                                                                                                                                                                                                                                                                                      |
+| `--all`     |                                                                       | no limit                                                                                                                                                                                                                                                                                                                                                                                         |
 
 For patterns, the values of `--project`, `--branch`, `--cwd`, `--host`, `--user` and `--agent` can have wildcards, as in a shell glob: `*` is any text, and `?` is one character. All other characters, also `.`, stand for themselves, and the pattern must match the whole value. In `--cwd`, `*` and `?` stay within one name of the path, and the pattern also matches every directory under it, for example `'~/Developer/worktrees/*/fix-*'`. Put a pattern in quotes, so that the shell does not expand it first. There are no bracket expressions such as `[abc]`.
 
-Days are local days, in the time zone of the machine. The IDs stay UTC, so an entry written just after local midnight can carry the date before: in Berlin in winter, `--date 2026-01-11` includes `2026-01-10T231500Z`. A time takes an offset (`+01:00`) or `Z`, and without one it is local time. `--until` with a time includes an entry written in that second. For one exact entry, use `aj read` with its ID.
+Days are local days, in the time zone of the `timezone` setting, or of the machine when it is not set. The IDs stay UTC, so an entry written just after local midnight can carry the date before: in Berlin in winter, `--date 2026-01-11` includes `2026-01-10T231500Z`. A time takes an offset (`+01:00`) or `Z`, and without one it is local time. `--until` with a time includes an entry written in that second. For one exact entry, use `aj read` with its ID.
 
 Examples:
 
@@ -275,6 +276,45 @@ aj write --summary "Fixed the CSV export timeout" --body "Moved the export into 
 git log -1 --format=%B | aj write --summary "Released 2.1.0"
 ```
 
+## `aj recap`
+
+```
+aj recap list [PERIOD] [--project P]
+aj recap read PERIOD [--project P]
+aj recap write PERIOD [--project P] --summary S [--body B]
+```
+
+Lists, reads and saves the recaps of a period. The `recap` skill of each agent uses these commands through its tools, see [Recaps](../README.md#recaps). A recap is a file in the `recaps/` folder of the journal: `recaps/PERIOD.md` for all entries, and `recaps/projects/PROJECT/PERIOD.md` for one project.
+
+| argument      | description                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PERIOD`      | one day, week, month or year: `2026-10-22`, `2026-10-19..2026-10-25`, `2026-10` or `2026`, or a word: `today`, `yesterday`, `this-week`, `last-week`, `this-month`, `last-month`, `this-year` or `last-year`. A week is named by its first and its last day, seven days in all. The week words start it on the first day of the week of your locale, or of the country of the time zone. `2026-W43` is the ISO week, from its Monday. A word names the period that holds the day |
+| `--project P` | the recap of one project. `.` is the project of the current directory. Without it, the recap of all entries, also the entries without a project                                                                                                                                                                                                                                                                                                                                  |
+| `--summary S` | for `write`: the summary line, at most 200 characters, without a quote, a tab or a newline                                                                                                                                                                                                                                                                                                                                                                                       |
+| `--body B`    | for `write`: the body. Text piped into `write` is also the body                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+`list` with a period prints the lines `period`, `since`, `until`, `timezone` and `open` (`yes` while the period has not ended) as `key=value`, then a blank line, then one line for each scope, separated by tabs: the scope (`(all)` or a project), the number of entries, the state and the summary of the recap. The state is `missing`, `fresh`, or `stale` when the entries or the bounds of the period changed after the recap was saved. The scopes are all entries first, then each project with entries in the period, most entries first. Without a period, `list` prints the saved recaps, newest period first: the period, the scope and the summary.
+
+`read` prints the recap, and exits with `1` when there is none. `write` replaces the recap of the period and prints its path. It adds the bounds of the period, the first and the last ID of its entries, and their number. A period without entries has no recap, so `write` refuses it. It also refuses a body whose `Entries:` lines name an ID that is not an entry of the period and the project, and names those IDs. When [Git sync](../README.md#git-sync) is on, `write` runs `aj sync` after it saves the recap.
+
+Examples:
+
+```sh
+# the state of the recaps of last week
+aj recap list last-week
+
+# the saved recaps of one project
+# ls ~/agent-journal/recaps/projects/acme-dashboard
+aj recap list --project acme-dashboard
+
+# the recap of one project in October
+# cat ~/agent-journal/recaps/projects/acme-dashboard/2026-10.md
+aj recap read 2026-10 --project acme-dashboard
+
+# save the recap of yesterday, with the body from a file
+aj recap write yesterday --summary "Fixed the CSV export timeout" < recap.md
+```
+
 ## `aj config`
 
 ```
@@ -283,7 +323,7 @@ aj config set KEY VALUE
 aj config unset KEY
 ```
 
-With no argument, `config` prints the settings that are in effect, as `key=value` lines, also the ones that have their default value. `set` writes a key into the config file, and `unset` removes it. The keys are `journal_dir`, `sync`, `host` and `user`, see [Configuration](../README.md#configuration).
+With no argument, `config` prints the settings that are in effect, as `key=value` lines, also the ones that have their default value. `set` writes a key into the config file, and `unset` removes it. The keys are `journal_dir`, `sync`, `host`, `user` and `timezone`, see [Configuration](../README.md#configuration).
 
 Examples:
 

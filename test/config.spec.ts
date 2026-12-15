@@ -1,7 +1,16 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { configure, FAKE_ID_USER, FAKE_LOCAL_HOST_NAME, FAKE_LOGIN, fails, fixture, settings } from './helpers.ts';
+import {
+  configure,
+  FAKE_ID_USER,
+  FAKE_LOCAL_HOST_NAME,
+  FAKE_LOGIN,
+  fails,
+  fixture,
+  output,
+  settings,
+} from './helpers.ts';
 
 describe('defaults', () => {
   test(`should resolve the journal directory under home when nothing is configured`, () => {
@@ -288,5 +297,69 @@ describe('the machine and the account', () => {
     // Assert
     expect(result.host).toBe('macbook');
     expect(result.sync).toBe('git');
+  });
+});
+
+describe('the time zone', () => {
+  test(`should take the zone of the system when none is set`, () => {
+    // Arrange
+    const store = fixture();
+
+    // Act
+    const result = settings(store, { env: { TZ: 'Asia/Tokyo' } });
+
+    // Assert
+    expect(result.timezone).toBe('Asia/Tokyo');
+  });
+
+  test(`should take a zone that was set over the system's`, () => {
+    // Arrange
+    const store = fixture();
+
+    // Act
+    configure(store, ['set', 'timezone', 'Europe/Berlin']);
+    const result = settings(store, { env: { TZ: 'America/New_York' } });
+
+    // Assert
+    expect(result.timezone).toBe('Europe/Berlin');
+  });
+
+  test(`should give the system's zone back once the key is unset`, () => {
+    // Arrange
+    const store = fixture();
+    configure(store, ['set', 'timezone', 'Europe/Berlin']);
+
+    // Act
+    configure(store, ['unset', 'timezone']);
+    const result = settings(store, { env: { TZ: 'Asia/Tokyo' } });
+
+    // Assert
+    expect(result.timezone).toBe('Asia/Tokyo');
+  });
+
+  test(`should leave out a zone in the config file that the system does not have, and say so`, () => {
+    // Arrange
+    const store = fixture();
+    mkdirSync(join(store.home, 'config', 'agent-journal'), { recursive: true });
+    writeFileSync(join(store.home, 'config', 'agent-journal', 'config'), 'timezone=Europe/Berln\n');
+
+    // Act
+    const result = output(store, ['config'], { env: { TZ: 'Asia/Tokyo' } });
+
+    // Assert
+    expect(result.stdout).toContain('timezone=Asia/Tokyo\n');
+    expect(result.stderr).toContain('Europe/Berln');
+  });
+
+  test(`should refuse a name that is not a zone`, () => {
+    // Arrange
+    const store = fixture();
+
+    // Act
+    const result = fails(store, ['config', 'set', 'timezone', 'Mars/Olympus_Mons']);
+
+    // Assert
+    expect(result.status).toBe(2);
+    expect(settings(store, { env: { TZ: 'Asia/Tokyo' } }).timezone).toBe('Asia/Tokyo');
   });
 });

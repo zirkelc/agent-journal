@@ -47,6 +47,8 @@ import {
   initRepo,
   isClean,
   type Mode,
+  recapsOf,
+  runsIn,
   pickZone,
   pool,
   type Record_,
@@ -331,9 +333,11 @@ async function runOne(test: Case, mode: Mode, repeat: number, model: string): Pr
   );
   const stray = strayEntries(run, pathCalls, (call) => (call.args as { path?: string }).path);
 
+  const recaps = recapsOf(run.journalDir);
   const session: Session = {
     answer,
     written,
+    recaps,
     stray,
     start,
     end,
@@ -359,6 +363,7 @@ async function runOne(test: Case, mode: Mode, repeat: number, model: string): Pr
     checks: graded.checks,
     answer,
     written: written.map((file) => file.text),
+    recaps: recaps.map((recap) => `${recap.path}\n${recap.text}`),
     toolCalls,
     tokens: tokensOf(events),
     cost: costOf({ tokens: tokensOf(events), model }),
@@ -388,20 +393,22 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     join(ROOT, 'eval', 'results', `codex-${PROVIDER}-${new Date().toISOString().replaceAll(':', '').slice(0, 15)}`);
   mkdirSync(out, { recursive: true });
   const jobs = cases.flatMap((test) =>
-    modes.flatMap((mode) =>
-      Array.from({ length: repeats }, (_, repeat) => async () => {
-        const file = join(out, `${test.id}.${mode}.${repeat}.json`);
-        // A session that already has a record without an error is done, so a run into the same folder finishes the rest.
-        if (existsSync(file) && !JSON.parse(readFileSync(file, 'utf8')).error) return undefined;
-        const record = await runOne(test, mode, repeat, values.model!);
-        writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
-        const calls = record.toolCalls.map((call) => call.name).join(' ');
-        console.log(
-          `${test.id} ${mode} #${repeat}: score ${record.score.toFixed(2)}, $${record.cost.toFixed(3)}, ${record.toolCalls.length} calls (${calls})${record.error ? `, error: ${record.error}` : ''}`,
-        );
-        return record;
-      }),
-    ),
+    modes
+      .filter((mode) => runsIn(test, mode))
+      .flatMap((mode) =>
+        Array.from({ length: repeats }, (_, repeat) => async () => {
+          const file = join(out, `${test.id}.${mode}.${repeat}.json`);
+          // A session that already has a record without an error is done, so a run into the same folder finishes the rest.
+          if (existsSync(file) && !JSON.parse(readFileSync(file, 'utf8')).error) return undefined;
+          const record = await runOne(test, mode, repeat, values.model!);
+          writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
+          const calls = record.toolCalls.map((call) => call.name).join(' ');
+          console.log(
+            `${test.id} ${mode} #${repeat}: score ${record.score.toFixed(2)}, $${record.cost.toFixed(3)}, ${record.toolCalls.length} calls (${calls})${record.error ? `, error: ${record.error}` : ''}`,
+          );
+          return record;
+        }),
+      ),
   );
   console.log(`${jobs.length} sessions with ${values.model} in ${TZ}, ${values.jobs} at a time, into ${out}`);
   await pool(jobs, Number(values.jobs));

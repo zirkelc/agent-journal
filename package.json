@@ -7,7 +7,7 @@
   "packageManager": "pnpm@12.5.1",
   "scripts": {
     "prepare": "husky",
-    "sync": "sh scripts/sync-plugins.sh",
+    "sync": "node scripts/sync-plugins.ts",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "lint": "oxlint",

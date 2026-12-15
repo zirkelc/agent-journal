@@ -11,6 +11,7 @@ export {
   BY_FIELDS,
   type ByField,
   capped,
+  CliError,
   DEFAULT_LIMIT,
   type Filters,
   fitList,
@@ -25,6 +26,10 @@ export {
   type Query,
   queryOf,
   readArgs,
+  recapListAnswer,
+  recapOf,
+  recapReadAnswer,
+  recapWriteAnswer,
   stringsOf,
   withNote,
   withOlder,
@@ -43,18 +48,18 @@ export type Entry = {
 
 /**
  * `context`, the rules for writing the journal, for the session they are given
- * to. With a tool prefix, the variant that writes and reads through the tools
- * of that name instead of files.
+ * to. With tools, the variant that writes and reads through the plugin's tools
+ * instead of files.
  */
-export const contextArgs = (
-  cwd: string,
-  sessionId: string | undefined,
-  agent: string | undefined,
-  toolPrefix?: string,
-): Array<string> => [
+export const contextArgs = (input: {
+  cwd: string;
+  sessionId: string | undefined;
+  agent: string | undefined;
+  hasTools?: boolean;
+}): Array<string> => [
   'context',
-  ...sessionArgs({ cwd, sessionId, agent }),
-  ...(toolPrefix ? ['--tools', toolPrefix] : []),
+  ...sessionArgs({ cwd: input.cwd, sessionId: input.sessionId, agent: input.agent }),
+  ...(input.hasTools ? ['--tools'] : []),
 ];
 
 /** `context --recall`, the text a reader of the journal is given, for the session the question comes from. */
@@ -83,6 +88,22 @@ export const SYNC_REMOTE_FAILED = 3;
 export function journalDirOf(stdout: string): string | undefined {
   const match = /^journal_dir=(.+)$/m.exec(stdout);
   return match?.[1];
+}
+
+/**
+ * The zone whose days the CLI uses, from `config`'s lines, so that the pane
+ * groups entries by the same days. None when the line is missing or names a
+ * zone that this runtime does not know.
+ */
+export function timeZoneOf(stdout: string): string | undefined {
+  const zone = /^timezone=(.+)$/m.exec(stdout)?.[1];
+  if (!zone) return undefined;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return zone;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether `config`'s lines turn sync on. */

@@ -32,11 +32,18 @@ export type Expect = {
   project?: string | null;
   /** Regexes that the body of one of the new entries must match. */
   body?: Array<string>;
+  /**
+   * The recap that the session must save: its period, as a word relative to
+   * the day of the run, and its project, or null for the recap of all entries.
+   * In a recap case, `all` and `none` apply to the body of the recap. A
+   * recap case without it must save no recap, and `all` applies to the answer.
+   */
+  recap?: { period: 'yesterday' | 'last-week'; project: string | null };
 };
 
 export type Case = {
   id: string;
-  kind: 'recall' | 'write';
+  kind: 'recall' | 'write' | 'recap';
   dir: string;
   git: boolean;
   messages: Array<string>;
@@ -47,6 +54,11 @@ export type Case = {
    */
   git_before?: Record<string, Array<Array<string>>>;
   expect: Expect;
+  /**
+   * The modes the case runs in, both when not given. A recap needs the tools:
+   * without them the skill runs the CLI, which the sessions do not get.
+   */
+  modes?: Array<'tools' | 'files'>;
   why: string;
 };
 

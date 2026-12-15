@@ -7,6 +7,7 @@ import {
   entriesOf,
   isSyncOnOf,
   journalDirOf,
+  timeZoneOf,
   listArgs,
   readArgs,
   recallArgs,
@@ -17,7 +18,7 @@ import {
   type Filters,
 } from './cli.js';
 import type { Host } from './host.js';
-import { CLI_IN_CHECKOUT, RULES_MARK, TOOL_PREFIX } from './names.js';
+import { CLI_IN_CHECKOUT, RULES_MARK } from './names.js';
 import type { PaneActions } from './pane-view.js';
 
 /**
@@ -88,8 +89,10 @@ export function rulesKeeper(host: Host) {
        * files and a shell. A person who denies one of the tools gets the
        * variant for files, as a session without the tools needs.
        */
-      const toolPrefix = hasTools ? TOOL_PREFIX : undefined;
-      const ran = runCli(host, contextArgs(session.cwd, session.sessionId, session.agent, toolPrefix));
+      const ran = runCli(
+        host,
+        contextArgs({ cwd: session.cwd, sessionId: session.sessionId, agent: session.agent, hasTools }),
+      );
       const making = { key, rules: ran.then((run) => (run.exitCode === 0 ? run.stdout.trim() : '')) };
       made = making;
       void making.rules.then((text) => {
@@ -237,16 +240,18 @@ export function listLoader(host: Host) {
   let generation = 0;
   let journalDir: string | null = null;
   let isSyncOn = false;
+  let timeZone: string | undefined;
   /** Read once a session: the config changes only with a new one, as the rules do. */
   let configRead: Promise<JournalConfig> | null = null;
 
-  /** Where the journal is and whether sync is on, from the CLI's `config`. A run that fails is tried again next time. */
+  /** Where the journal is, whether sync is on and the zone of its days, from the CLI's `config`. A run that fails is tried again next time. */
   function config(): Promise<JournalConfig> {
     configRead ??= runCli(host, configArgs()).then((run) => {
       if (run.exitCode !== 0) configRead = null;
       journalDir = journalDirOf(run.stdout) ?? journalDir;
       isSyncOn = isSyncOnOf(run.stdout);
-      return { journalDir, isSyncOn };
+      timeZone = timeZoneOf(run.stdout) ?? timeZone;
+      return { journalDir, isSyncOn, timeZone };
     });
     return configRead;
   }
@@ -332,11 +337,13 @@ export function listLoader(host: Host) {
     journalDir: () => journalDir,
     /** Whether sync is on, as far as the config has been read; off until it has. */
     isSyncOn: () => isSyncOn,
+    /** The zone whose days the CLI uses; the zone of this process until the config has been read. */
+    timeZone: () => timeZone,
   };
 }
 
-/** What the mod reads from the CLI's config: where the journal is, and whether sync is on. */
-export type JournalConfig = { journalDir: string | null; isSyncOn: boolean };
+/** What the mod reads from the CLI's config: where the journal is, whether sync is on, and the zone of its days. */
+export type JournalConfig = { journalDir: string | null; isSyncOn: boolean; timeZone?: string };
 
 /** Long enough for a push over a slow network, short enough to give up on a hung one. */
 export const SYNC_TIMEOUT_MS = 60_000;
@@ -676,7 +683,16 @@ export async function openEntry(host: Host, id: string): Promise<void> {
 }
 
 /** Presses and edits in the pane. Nothing they start may reject into the engine. */
-export function actionsOf(host: Host, load: (isFresh?: boolean) => Promise<void>): PaneActions {
+export function actionsOf({
+  host,
+  load,
+  timeZone,
+}: {
+  host: Host;
+  load: (isFresh?: boolean) => Promise<void>;
+  /** The zone whose days the CLI uses, so that "today" is its day. */
+  timeZone: () => string | undefined;
+}): PaneActions {
   const quietly = (work: () => Promise<unknown>) => void work().catch(() => undefined);
   return {
     chooseScope: (scope) =>
@@ -688,13 +704,13 @@ export function actionsOf(host: Host, load: (isFresh?: boolean) => Promise<void>
     chooseModel: (model) => quietly(() => host.model.update(() => model)),
     chooseDateUnit: (unit) =>
       quietly(async () => {
-        await host.date.update((date) => withUnit(date, unit, localDayTime(new Date()).day));
+        await host.date.update((date) => withUnit(date, unit, localDayTime(new Date(), timeZone()).day));
         await host.top.update(() => 0);
         await load(true);
       }),
     stepDate: (by) =>
       quietly(async () => {
-        const today = localDayTime(new Date()).day;
+        const today = localDayTime(new Date(), timeZone()).day;
         const date = await host.date.read();
         if (by > 0 && isLatest(date, today)) return;
         await host.date.update(() => stepped(date, by));

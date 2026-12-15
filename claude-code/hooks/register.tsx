@@ -6,6 +6,7 @@ import { atom, read, update } from 'claude-code';
 import { AGENT_PROMPT, scopeOf, searchModelOf, TOOL_SPECS, WRITE_SPEC } from './agent.js';
 import {
   capped,
+  CliError,
   entriesOf,
   fitList,
   InputError,
@@ -17,6 +18,10 @@ import {
   offsetOf,
   queryOf,
   readArgs,
+  recapListAnswer,
+  recapOf,
+  recapReadAnswer,
+  recapWriteAnswer,
   stringsOf,
   withNote,
   withOlder,
@@ -52,11 +57,8 @@ import {
   IS_ASK_ON,
   PANE_ID,
   PANE_TITLE,
-  TOOL_LIST,
-  TOOL_READ,
-  TOOL_WRITE,
+  TOOL_NAMES,
   isToolsOn,
-  toolName,
 } from './names.js';
 import type { JournalView } from '../types';
 import { listLayoutOf, listOuterRows, PADDING, paneView, SUGGESTIONS, windowOf } from './pane-view.js';
@@ -221,8 +223,8 @@ export const register: Register = (on) => {
         if (!hasTools) return false;
         /** The engine refuses to check a tool that a deny rule took out of the session. */
         const verdicts = await Promise.all(
-          [TOOL_WRITE, TOOL_LIST, TOOL_READ].map((name) =>
-            $.tool.check({ tool: toolName(name), input: {} }).catch(() => null),
+          [TOOL_NAMES.WRITE, TOOL_NAMES.LIST, TOOL_NAMES.READ].map((tool) =>
+            $.tool.check({ tool, input: {} }).catch(() => null),
           ),
         );
         return verdicts.every((verdict) => verdict !== null && verdict.decision !== 'deny');
@@ -354,7 +356,7 @@ export const register: Register = (on) => {
    * journal must write on its own, and an entry is one new file in the person's
    * own journal folder, so the tool has no permission check.
    */
-  on('tool.call', { tool: /^mcp__agent-journal__write$/ }, async ($, e, next) => {
+  on('tool.call', { tool: TOOL_NAMES.WRITE }, async ($, e, next) => {
     if (e.agentId) return { deny: 'Only the main conversation writes journal entries.' };
     const [bound, list, syncing] = [host, loader, sync];
     if (!bound || !list || !syncing) return next(e);
@@ -380,16 +382,45 @@ export const register: Register = (on) => {
     return { result: id };
   });
 
+  /**
+   * The recap tools, answered here with no permission check, for the same
+   * reason as the write tool. The recap skill runs in a forked subagent, so a
+   * subagent may save a recap: a recap is a summary of entries that exist, not
+   * a new entry of the session.
+   */
+  on(
+    'tool.call',
+    { tool: [TOOL_NAMES.RECAP_LIST, TOOL_NAMES.RECAP_READ, TOOL_NAMES.RECAP_WRITE] },
+    async ($, e, next) => {
+      const [bound, list, syncing] = [host, loader, sync];
+      if (!bound || !list || !syncing) return next(e);
+      const recap = recapOf(e as unknown as Record<string, unknown>);
+      const run = (args: Array<string>) => runCli(bound, args);
+      try {
+        if (e.tool === TOOL_NAMES.RECAP_WRITE) {
+          const result = await recapWriteAnswer({ recap, run });
+          journalWritten(bound, list, syncing);
+          return { result };
+        }
+        if (e.tool === TOOL_NAMES.RECAP_LIST) return { result: await recapListAnswer({ recap, run }) };
+        return { result: await recapReadAnswer({ recap, run }) };
+      } catch (error) {
+        if (error instanceof InputError || error instanceof CliError) return { deny: error.message };
+        throw error;
+      }
+    },
+  );
+
   /** Answered here too, with no permission check, for the same reason as the write tool. */
-  on('tool.call', { tool: /^mcp__agent-journal__(list|read)$/ }, async ($, e, next) => {
+  on('tool.call', { tool: [TOOL_NAMES.LIST, TOOL_NAMES.READ] }, async ($, e, next) => {
     if (!host) return next(e);
     const input = e as unknown as Record<string, unknown>;
     const query = queryOf(input);
-    const isRead = e.tool === toolName(TOOL_READ);
+    const isRead = e.tool === TOOL_NAMES.READ;
     const which = isRead ? stringsOf(input.which) : [];
     let args: Array<string>;
     try {
-      if (e.tool === toolName(TOOL_LIST)) args = listArgs(query);
+      if (e.tool === TOOL_NAMES.LIST) args = listArgs(query);
       else if (isRead) args = readArgs(which, query);
       else return { deny: `unknown journal tool ${e.tool}` };
     } catch (error) {
@@ -415,7 +446,7 @@ export const register: Register = (on) => {
       const parsed = { ...input, which, terms: query.terms };
       await update($, chatAtom, (chat) => {
         const seen = chat.flatMap((turn) => turn.seen);
-        const step = stepOf(e.tool, parsed, { isOk, entries: found }, seen);
+        const step = stepOf(e.tool, parsed, { isOk, entries: found }, seen, loader?.timeZone());
         return recorded(chat, agentId, step, found);
       }).catch(() => undefined);
     }
@@ -472,7 +503,7 @@ export const register: Register = (on) => {
    */
   on('ui.render', { component: 'ToolUse' }, ($, e, next) => {
     const props = e.props as { tool_use_id: string; tool: string; input: unknown; isExpanded?: boolean };
-    if (props.tool !== toolName(TOOL_WRITE) || props.isExpanded) return next(e);
+    if (props.tool !== TOOL_NAMES.WRITE || props.isExpanded) return next(e);
     const { summary } = (props.input ?? {}) as { summary?: unknown };
     if (typeof summary === 'string') writtenSummaries.set(props.tool_use_id, summary);
     return next({ ...e, props: { ...e.props, input: {} } } as typeof e);
@@ -495,12 +526,12 @@ export const register: Register = (on) => {
       isErrored: boolean;
       isExpanded?: boolean;
     };
-    if (props.tool === toolName(TOOL_WRITE)) {
+    if (props.tool === TOOL_NAMES.WRITE) {
       const summary = writtenSummaries.get(props.tool_use_id);
       if (props.isExpanded || props.isErrored || summary === undefined) return next(e);
       return next({ ...e, props: { ...e.props, output: summary } } as typeof e);
     }
-    if (props.tool !== toolName(TOOL_LIST) && props.tool !== toolName(TOOL_READ)) return next(e);
+    if (props.tool !== TOOL_NAMES.LIST && props.tool !== TOOL_NAMES.READ) return next(e);
     if (props.isExpanded) {
       const spaced = (text: string) => text.replaceAll('\t', '  ');
       return next({ ...e, props: { ...e.props, output: mappedText(props.output, spaced) } } as typeof e);
@@ -672,27 +703,32 @@ export const register: Register = (on) => {
         void load().catch(() => undefined);
       });
     }
-    return paneView({ Box, Text, Button, Input, Markdown }, actionsOf(host, load), {
-      scope,
-      model,
-      sessionModel,
-      journalDir: loader?.journalDir() ?? null,
-      isSyncOn: loader?.isSyncOn() ?? false,
-      sync: syncState,
-      view,
-      list,
-      chat,
-      opened,
-      columns: Math.max(e.props.bodyColumns - 2 * PADDING - 1, 20),
-      surface: e.surface,
-      currentProject,
-      now: new Date(),
-      bodyRows: paneRows,
-      isDocked: e.props.placement === 'dock',
-      top,
-      date,
-      notice,
-    });
+    return paneView(
+      { Box, Text, Button, Input, Markdown },
+      actionsOf({ host, load, timeZone: () => loader?.timeZone() }),
+      {
+        scope,
+        model,
+        sessionModel,
+        journalDir: loader?.journalDir() ?? null,
+        isSyncOn: loader?.isSyncOn() ?? false,
+        timeZone: loader?.timeZone(),
+        sync: syncState,
+        view,
+        list,
+        chat,
+        opened,
+        columns: Math.max(e.props.bodyColumns - 2 * PADDING - 1, 20),
+        surface: e.surface,
+        currentProject,
+        now: new Date(),
+        bodyRows: paneRows,
+        isDocked: e.props.placement === 'dock',
+        top,
+        date,
+        notice,
+      },
+    );
   });
 };
 

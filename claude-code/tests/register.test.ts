@@ -2,19 +2,7 @@ import { describe, expect, test } from 'claude-code/testing';
 import { TOOL_SPECS } from '../hooks/agent.js';
 import { MAX_OUTPUT, withOlder } from '../hooks/cli.js';
 import { localDayTime } from '../hooks/format.js';
-import {
-  COMMAND,
-  PANE_ID,
-  PLUGIN,
-  RULES_MARK,
-  TOOL_LIST,
-  TOOL_READ,
-  TOOL_PREFIX,
-  TOOL_WRITE,
-  TOOLS_ENV,
-  isToolsOn,
-  toolName,
-} from '../hooks/names.js';
+import { COMMAND, isToolsOn, PANE_ID, PLUGIN, RULES_MARK, TOOL_NAMES, TOOLS, TOOLS_ENV } from '../hooks/names.js';
 import { journal, JOURNAL_DIR, line, PANE, SESSION, textOf, world } from './world.js';
 
 /** A turn of the wheel over the journal pane, before the hook decides where it goes. */
@@ -32,7 +20,7 @@ const SCROLL = {
 const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } }) as const;
 
 describe('register', () => {
-  test('registers the three journal tools and the command at session start', async ($, on) => {
+  test('registers the journal tools, the recap tools and the command at session start', async ($, on) => {
     // Arrange
     const kept = world(on);
 
@@ -40,11 +28,11 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Assert
-    expect(kept.registered.tools).toEqual(['list', 'read', 'write']);
+    expect(kept.registered.tools).toEqual(['list', 'read', 'recap_list', 'recap_read', 'recap_write', 'write']);
     expect(kept.registered.commands).toEqual([COMMAND]);
   });
 
-  test('the tools that read the journal are deferred, and the write tool is in the main model\u2019s prompt', async ($, on) => {
+  test('the tools that read the journal and the recap tools are deferred, and the write tool is in the main model\u2019s prompt', async ($, on) => {
     // Arrange
     const kept = world(on);
 
@@ -53,9 +41,12 @@ describe('register', () => {
 
     // Assert
     expect(kept.registered.toolSpecs.map((spec) => [spec.name, spec.isDeferred])).toEqual([
-      [TOOL_LIST, true],
-      [TOOL_READ, true],
-      [TOOL_WRITE, false],
+      [TOOLS.LIST, true],
+      [TOOLS.READ, true],
+      [TOOLS.RECAP_LIST, true],
+      [TOOLS.RECAP_READ, true],
+      [TOOLS.RECAP_WRITE, true],
+      [TOOLS.WRITE, false],
     ]);
   });
 
@@ -86,13 +77,12 @@ describe('register', () => {
       '--agent',
       'claude/claude-opus-5-5[1m]',
       '--tools',
-      TOOL_PREFIX,
     ]);
   });
 
   test('a session where a deny rule removes a journal tool gets the rules for files', async ($, on) => {
     // Arrange
-    const kept = world(on, { context: 'Standing rules.\n', removed: [toolName(TOOL_WRITE)] });
+    const kept = world(on, { context: 'Standing rules.\n', removed: [TOOL_NAMES.WRITE] });
     await $.session.start(SESSION);
 
     // Act
@@ -411,7 +401,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_LIST), since: '2026-09-28', project: '.' } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.LIST, since: '2026-09-28', project: '.' } as never);
 
     // Assert
     expect(kept.queries().length).toBe(1);
@@ -435,7 +425,7 @@ describe('register', () => {
 
     // Act
     const result = await $.tool.call({
-      tool: toolName(TOOL_LIST),
+      tool: TOOL_NAMES.LIST,
       terms: ['race', ' '],
       fixed: true,
       project: '.',
@@ -454,8 +444,8 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const counted = await $.tool.call({ tool: toolName(TOOL_LIST), by: 'project', offset: 0 } as never);
-    const listed = await $.tool.call({ tool: toolName(TOOL_LIST), by: null } as never);
+    const counted = await $.tool.call({ tool: TOOL_NAMES.LIST, by: 'project', offset: 0 } as never);
+    const listed = await $.tool.call({ tool: TOOL_NAMES.LIST, by: null } as never);
 
     // Assert
     expect([counted, listed].map((result) => 'deny' in (result as object))).toEqual([false, false]);
@@ -471,7 +461,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_LIST), by: 'project', limit: 10 } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.LIST, by: 'project', limit: 10 } as never);
 
     // Assert
     expect(kept.queries().length).toBe(0);
@@ -484,7 +474,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_LIST), terms: ['--all'] } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.LIST, terms: ['--all'] } as never);
 
     // Assert
     expect(kept.queries().length).toBe(0);
@@ -500,7 +490,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_LIST), project: '.' } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.LIST, project: '.' } as never);
 
     // Assert
     expect(JSON.stringify(result)).toContain('call again with offset 50 for older ones');
@@ -518,7 +508,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_LIST), terms: ['login'], project: '.', limit: 1 } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.LIST, terms: ['login'], project: '.', limit: 1 } as never);
 
     // Assert
     expect(kept.queries().map((run) => run.argv.slice(1))).toEqual([
@@ -539,7 +529,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_LIST), limit: 200, offset: 2.7 } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.LIST, limit: 200, offset: 2.7 } as never);
 
     // Assert
     expect(kept.queries()[0]!.argv.slice(1)).toEqual(['list', '--limit', '200', '--offset', '2']);
@@ -562,9 +552,9 @@ describe('register', () => {
     };
 
     // Act
-    await $.tool.call({ tool: toolName(TOOL_LIST), since: '7d', ...filters } as never);
-    await $.tool.call({ tool: toolName(TOOL_READ), which: ['2026-10-22'], ...filters } as never);
-    const refused = await $.tool.call({ tool: toolName(TOOL_LIST), host: '--all' } as never);
+    await $.tool.call({ tool: TOOL_NAMES.LIST, since: '7d', ...filters } as never);
+    await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026-10-22'], ...filters } as never);
+    const refused = await $.tool.call({ tool: TOOL_NAMES.LIST, host: '--all' } as never);
 
     // Assert
     const flags = [
@@ -653,9 +643,9 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    await $.tool.call({ tool: toolName(TOOL_READ), which: ['2026-10-05T143000Z', '2026-10-06'] } as never);
+    await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026-10-05T143000Z', '2026-10-06'] } as never);
     const result = await $.tool.call({
-      tool: toolName(TOOL_READ),
+      tool: TOOL_NAMES.READ,
       which: ['2026-10'],
       project: '.',
       limit: 5,
@@ -676,8 +666,8 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const missing = await $.tool.call({ tool: toolName(TOOL_READ), ids: ['2026-10-05T143000Z'] } as never);
-    await $.tool.call({ tool: toolName(TOOL_READ), which: '["2026-10-05T143000Z", "2026-10-06T080000Z"]' } as never);
+    const missing = await $.tool.call({ tool: TOOL_NAMES.READ, ids: ['2026-10-05T143000Z'] } as never);
+    await $.tool.call({ tool: TOOL_NAMES.READ, which: '["2026-10-05T143000Z", "2026-10-06T080000Z"]' } as never);
 
     // Assert
     expect(JSON.stringify(missing)).toContain('which is missing');
@@ -692,7 +682,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_READ), which: ['2026-01-01'] } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026-01-01'] } as never);
 
     // Assert
     expect(result).toEqual({ result: 'no entry matches 2026-01-01' });
@@ -709,7 +699,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_LIST) } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.LIST } as never);
 
     // Assert
     expect(result).toEqual({
@@ -729,7 +719,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_LIST), by: 'project' } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.LIST, by: 'project' } as never);
 
     // Assert
     expect(result).toEqual({
@@ -744,7 +734,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_READ), which: ['latest'] } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.READ, which: ['latest'] } as never);
 
     // Assert
     expect((result as { deny?: string }).deny).toBe('no journal at /home/me/journal');
@@ -761,7 +751,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_READ), which: ['2026-10-10T09'] } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026-10-10T09'] } as never);
 
     // Assert
     expect(result).toEqual({
@@ -776,7 +766,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_READ), which: ['2026'], project: '.' } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026'], project: '.' } as never);
 
     // Assert
     expect((result as { deny?: string }).deny).toBe(refusal);
@@ -789,7 +779,7 @@ describe('register', () => {
 
     // Act
     await $.tool.call({
-      tool: toolName(TOOL_READ),
+      tool: TOOL_NAMES.READ,
       which: ['2026-10-10T090000Z'],
       project: 'demo',
       host: 'box',
@@ -808,7 +798,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    await $.tool.call({ tool: toolName(TOOL_READ), which: ['2026-10-10'], limit: 10, offset: 10 } as never);
+    await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026-10-10'], limit: 10, offset: 10 } as never);
 
     // Assert
     const listed = kept.queries().filter((run) => run.argv[1] === 'list');
@@ -830,7 +820,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_READ), which: ['2026-09'], limit: 500 } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026-09'], limit: 500 } as never);
 
     // Assert
     expect(
@@ -853,7 +843,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_READ), which: ['--all'] } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.READ, which: ['--all'] } as never);
 
     // Assert
     expect(kept.queries().length).toBe(0);
@@ -867,7 +857,7 @@ describe('register', () => {
 
     // Act
     const result = await $.tool.call({
-      tool: toolName(TOOL_WRITE),
+      tool: TOOL_NAMES.WRITE,
       summary: 'Shipped the write tool.',
       body: 'What was decided.',
     } as never);
@@ -903,7 +893,7 @@ describe('register', () => {
       await $.session.start(SESSION);
 
       // Act
-      const result = await $.tool.call({ tool: toolName(TOOL_WRITE), summary, body: 'A body.' } as never);
+      const result = await $.tool.call({ tool: TOOL_NAMES.WRITE, summary, body: 'A body.' } as never);
 
       // Assert
       expect(kept.queries().filter((run) => run.argv[1] === 'write').length).toBe(0);
@@ -917,7 +907,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_WRITE), summary: '  ', body: 'A body.' } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.WRITE, summary: '  ', body: 'A body.' } as never);
 
     // Assert
     expect(kept.queries().length).toBe(0);
@@ -930,7 +920,7 @@ describe('register', () => {
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: toolName(TOOL_WRITE), summary: 'A summary.', body: '' } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.WRITE, summary: 'A summary.', body: '' } as never);
 
     // Assert
     expect((result as { deny?: string }).deny).toBe('write failed');
@@ -943,7 +933,7 @@ describe('register', () => {
 
     // Act
     const result = await $.tool.call({
-      tool: toolName(TOOL_WRITE),
+      tool: TOOL_NAMES.WRITE,
       summary: 'From a subagent.',
       body: '',
       agentId: 'agent-1',
@@ -972,7 +962,7 @@ describe('register', () => {
     const before = kept.queries().length;
 
     // Act
-    await $.tool.call({ tool: toolName(TOOL_WRITE), summary: 'Newest', body: '' } as never);
+    await $.tool.call({ tool: TOOL_NAMES.WRITE, summary: 'Newest', body: '' } as never);
     await kept.clock.advance(1_000);
     await kept.clock.settle();
     const drawn = textOf(await $.ui.render(PANE as never));
@@ -987,6 +977,78 @@ describe('register', () => {
     expect(runs.slice(1).sort()).toEqual(['list', 'sync']);
     expect(drawn).toContain('Newest');
     expect(drawn).toContain('⇅ pushed to origin/main');
+  });
+
+  test('a recap write from a subagent, as the forked recap skill makes it, saves the recap and syncs it', async ($, on) => {
+    // Arrange
+    const kept = world(on, { isSyncOn: true, recap: `${JOURNAL_DIR}/recaps/2026-W32.md\n`, sync: 'pushed\n' });
+    await $.session.start(SESSION);
+    await kept.clock.settle();
+    const before = kept.queries().length;
+
+    // Act
+    const result = await $.tool.call({
+      tool: TOOL_NAMES.RECAP_WRITE,
+      period: 'last-week',
+      project: '.',
+      summary: 'Shipped the recaps.',
+      body: '### Recaps (done)',
+      agentId: 'agent-1',
+    } as never);
+    await kept.clock.advance(1_000);
+    await kept.clock.settle();
+
+    // Assert
+    const runs = kept.queries().slice(before);
+    expect(runs.map((run) => run.argv.slice(1))).toEqual([
+      [
+        'recap',
+        'write',
+        'last-week',
+        '--project',
+        '.',
+        '--summary=Shipped the recaps.',
+        '--body=### Recaps (done)',
+        '--no-sync',
+      ],
+      ['sync'],
+    ]);
+    expect(runs[0]!.init?.cwd).toBe('/work');
+    expect(result).toEqual({ result: `Saved the recap to ${JOURNAL_DIR}/recaps/2026-W32.md.` });
+  });
+
+  test('a recap read and a recap list pass the period and the project to the CLI', async ($, on) => {
+    // Arrange
+    const kept = world(on, { recap: '---\nperiod: "2026-W32"\n---\n\nThe recap.\n' });
+    await $.session.start(SESSION);
+
+    // Act
+    const read = await $.tool.call({ tool: TOOL_NAMES.RECAP_READ, period: '2026-W32', project: 'repo' } as never);
+    await $.tool.call({ tool: TOOL_NAMES.RECAP_LIST, period: 'yesterday' } as never);
+    await $.tool.call({ tool: TOOL_NAMES.RECAP_LIST } as never);
+
+    // Assert
+    expect(kept.queries().map((run) => run.argv.slice(1))).toEqual([
+      ['recap', 'read', '2026-W32', '--project', 'repo'],
+      ['recap', 'list', 'yesterday'],
+      ['recap', 'list'],
+    ]);
+    expect(read).toEqual({ result: '---\nperiod: "2026-W32"\n---\n\nThe recap.' });
+  });
+
+  test('a recap read of a period without a recap is an answer, and one without a period is refused before the CLI runs', async ($, on) => {
+    // Arrange
+    const kept = world(on, { exitCodes: { recap: 1 }, stderr: { recap: 'no recap of 2026-W32\n' } });
+    await $.session.start(SESSION);
+
+    // Act
+    const missing = await $.tool.call({ tool: TOOL_NAMES.RECAP_READ, period: '2026-W32' } as never);
+    const refused = await $.tool.call({ tool: TOOL_NAMES.RECAP_READ } as never);
+
+    // Assert
+    expect(missing).toEqual({ result: 'no recap of 2026-W32' });
+    expect((refused as { deny?: string }).deny).toContain('period is missing');
+    expect(kept.queries().length).toBe(1);
   });
 
   test('the project choice is stored, and a later session opens on it', async ($, on) => {
@@ -1060,6 +1122,24 @@ describe('register', () => {
     expect(drawn.indexOf('Newer') < drawn.indexOf('Older')).toBe(true);
   });
 
+  test('the pane puts an entry on the day of the configured time zone', async ($, on) => {
+    // Arrange
+    const kept = world(on, {
+      list: line('2026-10-05T030000Z', 'repo', 'Late in Los Angeles'),
+      timeZone: 'America/Los_Angeles',
+    });
+    await $.session.start(SESSION);
+
+    // Act
+    await $.command.run(journal());
+    await kept.clock.settle();
+    const drawn = textOf(await $.ui.render(PANE as never));
+
+    // Assert
+    expect(drawn).toContain('Sunday 2026-10-04');
+    expect(drawn).toContain('20:00');
+  });
+
   test('a pane drawn with a list that never loaded, as after /clear, says it is loading and loads it', async ($, on) => {
     // Arrange
     const kept = world(on, { list: line('2026-10-05T143000Z', 'repo', 'Kept across the clear') });
@@ -1097,12 +1177,12 @@ describe('register', () => {
 
     // Act
     const listed = await $.ui.render(
-      result(toolName(TOOL_LIST), '2026-10-07T142000Z\tacme-dashboard\tExport timed out.\n'),
+      result(TOOL_NAMES.LIST, '2026-10-07T142000Z\tacme-dashboard\tExport timed out.\n'),
     );
-    const read = await $.ui.render(result(toolName(TOOL_READ), [{ type: 'text', text: '3\tacme-dashboard' }]));
+    const read = await $.ui.render(result(TOOL_NAMES.READ, [{ type: 'text', text: '3\tacme-dashboard' }]));
     await $.ui.render(result('Bash', { stdout: 'a\tb', stderr: '' }));
     await $.ui.render(
-      result(toolName(TOOL_LIST), '2026-10-07T142000Z\tacme-dashboard\tExport timed out.', { isExpanded: true }),
+      result(TOOL_NAMES.LIST, '2026-10-07T142000Z\tacme-dashboard\tExport timed out.', { isExpanded: true }),
     );
 
     // Assert
@@ -1128,7 +1208,7 @@ describe('register', () => {
     });
     await $.session.start(SESSION);
     const input = { summary: 'Added backoff to retry().', body: 'A long body.' };
-    const props = { tool_use_id: 't1', tool: toolName(TOOL_WRITE), isRunning: false, isErrored: false };
+    const props = { tool_use_id: 't1', tool: TOOL_NAMES.WRITE, isRunning: false, isErrored: false };
     const draw = (component: string, extra: object) =>
       $.ui.render({ component, surface: 'terminal', requestId: 't1', props: { ...props, ...extra } } as never);
 

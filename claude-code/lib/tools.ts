@@ -8,6 +8,43 @@
  * it is: Claude Code's, Pi's, and Node, which strips the types.
  */
 
+/**
+ * The journal tools, by the name that each harness puts its prefix before. A
+ * template names a tool as `{{TOOL_<key>}}`, such as `{{TOOL_RECAP_LIST}}`,
+ * and the sync fills in the full name of each plugin.
+ */
+export const TOOLS = {
+  LIST: 'list',
+  READ: 'read',
+  WRITE: 'write',
+  RECAP_LIST: 'recap_list',
+  RECAP_READ: 'recap_read',
+  RECAP_WRITE: 'recap_write',
+} as const;
+export type ToolKey = keyof typeof TOOLS;
+export type Tool = (typeof TOOLS)[ToolKey];
+
+/**
+ * What each harness puts before the name of a journal tool, as its model calls
+ * it. Claude Code names a tool of a mod after the plugin. Codex names an MCP
+ * tool after its server, with each `-` as `_`. Pi takes the names that the
+ * extension gives.
+ */
+export const TOOL_PREFIXES = {
+  'claude-code': 'mcp__agent-journal__',
+  codex: 'mcp__agent_journal__',
+  pi: 'agent_journal_',
+} as const;
+export type Harness = keyof typeof TOOL_PREFIXES;
+
+/** The full name of each journal tool for one prefix, by the same keys as TOOLS. */
+export const toolNamesOf = <PREFIX extends string>(
+  prefix: PREFIX,
+): { readonly [KEY in ToolKey]: `${PREFIX}${(typeof TOOLS)[KEY]}` } =>
+  Object.fromEntries(Object.entries(TOOLS).map(([key, tool]) => [key, `${prefix}${tool}`])) as {
+    [KEY in ToolKey]: `${PREFIX}${(typeof TOOLS)[KEY]}`;
+  };
+
 /** How many lines a query asks for when the caller does not say. */
 export const DEFAULT_LIMIT = 50;
 
@@ -30,8 +67,9 @@ export const TOOLS_ENV = 'AGENT_JOURNAL_TOOLS';
 export const isToolsOn = (value: string | undefined): boolean =>
   !['off', '0', 'false'].includes(value?.trim().toLowerCase() ?? '');
 
-/** A period that `read` takes: one local year, month or day, or `today` or `yesterday`. */
-const PERIOD = /^(today|yesterday|\d{4}(-\d{2}(-\d{2})?)?)$/;
+/** A period that `read` takes: one local year, month, ISO week or day, a range of days, or a word for one around today. */
+const PERIOD =
+  /^(today|yesterday|(this|last)-(week|month|year)|\d{4}(-W\d{2}|-\d{2}(-\d{2})?)?|\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2})$/;
 
 /** Whether a value is a period that `read` takes, rather than an entry id. */
 export const isPeriod = (value: string): boolean => PERIOD.test(value.trim());
@@ -130,7 +168,7 @@ export type ByField = (typeof BY_FIELDS)[number];
 
 /** The filters the CLI's query commands take, as the tools and the pane give them. */
 export type Filters = {
-  /** One local year, month or day: `2026`, `2026-10`, `2026-10-07`, `today` or `yesterday`. */
+  /** One local year, month, ISO week or day, such as `2026`, `2026-10`, `2026-W41`, `2026-10-07`, `yesterday` or `last-week`. */
   date?: string;
   since?: string;
   until?: string;
@@ -307,8 +345,17 @@ export function stringsOf(value: unknown): Array<string> {
     .filter((item) => item !== '');
 }
 
+/**
+ * The input of a tool as the model sends it: each key of the tool's schema,
+ * with a value of any type. A function that reads a key that the schema does
+ * not have does not compile.
+ */
+export type InputOf<TOOL extends { inputSchema: { properties: object } }> = {
+  readonly [KEY in keyof TOOL['inputSchema']['properties']]?: unknown;
+};
+
 /** A tool's input as the query of `list` or the filters of `read`: only the values of the right type count. */
-export function queryOf(input: Record<string, unknown>): Query {
+export function queryOf(input: InputOf<typeof LIST_TOOL> & InputOf<typeof READ_TOOL>): Query {
   const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
   const number = (value: unknown) => (typeof value === 'number' ? value : undefined);
   return {
@@ -395,7 +442,8 @@ export async function readAnswer(input: {
 const FILTER_SCHEMAS = {
   date: {
     type: 'string',
-    description: 'One local year, month or day: 2026, 2026-01, 2026-01-11, today or yesterday.',
+    description:
+      'One local year, month, ISO week or day: 2026, 2026-01, 2026-W02, 2026-01-11, a range of days with both ends included (2026-01-05..2026-01-11, as a week recap names its week), or today, yesterday, this-week, last-week, this-month, last-month, this-year or last-year.',
   },
   since: {
     type: 'string',
@@ -449,7 +497,7 @@ const FILTER_SCHEMAS = {
     minimum: 0,
     description: 'Skip this many of the most recent matches first, for the next page.',
   },
-};
+} as const;
 
 /** The list tool, without its name, which each harness gives. */
 export const LIST_TOOL = {
@@ -474,7 +522,7 @@ export const LIST_TOOL = {
       },
     },
   },
-};
+} as const;
 
 /** The read tool, without its name. */
 export const READ_TOOL = {
@@ -488,7 +536,7 @@ export const READ_TOOL = {
         items: { type: 'string' },
         minItems: 1,
         description:
-          'One of: ["latest"]; one or more entry ids, each whole or a prefix that matches one entry; or one local period: ["today"], ["yesterday"], ["2026"], ["2026-10"] or ["2026-10-22"].',
+          'One of: ["latest"]; one or more entry ids, each whole or a prefix that matches one entry; or one local period: ["today"], ["yesterday"], ["last-week"], ["last-month"], ["2026"], ["2026-10"], ["2026-W43"], ["2026-10-22"] or a range of days such as ["2026-10-19..2026-10-25"].',
       },
       project: FILTER_SCHEMAS.project,
       branch: FILTER_SCHEMAS.branch,
@@ -511,7 +559,7 @@ export const READ_TOOL = {
     },
     required: ['which'],
   },
-};
+} as const;
 
 /**
  * The write tool, without its name. It takes only what the model knows: the
@@ -536,4 +584,139 @@ export const WRITE_TOOL = {
     },
     required: ['summary', 'body'],
   },
-};
+} as const;
+
+/** What the recap tools take: a period, a project, and for a write the summary and the body. */
+export type RecapInput = { [KEY in keyof typeof RECAP_WRITE_TOOL.inputSchema.properties]?: string };
+
+/** A recap tool's input: only the values of the right type count. */
+export function recapOf(input: InputOf<typeof RECAP_WRITE_TOOL>): RecapInput {
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+  return {
+    period: text(input.period),
+    project: text(input.project),
+    summary: text(input.summary),
+    body: text(input.body),
+  };
+}
+
+/** The period and the project flags of a recap command. The CLI resolves the period words and a project `.`, where the session works. */
+function recapScopeArgs({ input, isPeriodRequired }: { input: RecapInput; isPeriodRequired: boolean }): Array<string> {
+  const args: Array<string> = [];
+  if (input.period !== undefined && input.period.trim() !== '') args.push(plain('period', input.period));
+  else if (isPeriodRequired)
+    throw new InputError('period is missing: a day, a week, a month or a year, or a word such as last-week');
+  if (input.project !== undefined && input.project.trim() !== '')
+    args.push('--project', plain('project', input.project));
+  return args;
+}
+
+/** `recap list`: the state of each recap of one period, or without a period the recaps there are. */
+export const recapListArgs = (input: RecapInput): Array<string> => [
+  'recap',
+  'list',
+  ...recapScopeArgs({ input, isPeriodRequired: false }),
+];
+
+/** `recap read` of the recap of one period, for everything or for one project. */
+export const recapReadArgs = (input: RecapInput): Array<string> => [
+  'recap',
+  'read',
+  ...recapScopeArgs({ input, isPeriodRequired: true }),
+];
+
+/**
+ * `recap write` of the recap of one period from its summary and body. The CLI
+ * adds the bounds, the range of the entries and their count. It does not
+ * sync: the caller does that on its own, as for an entry.
+ */
+export function recapWriteArgs(input: RecapInput): Array<string> {
+  const scope = recapScopeArgs({ input, isPeriodRequired: true });
+  const line = (input.summary ?? '').trim();
+  const problem = summaryProblem(line) ?? (line.includes('\t') ? 'summary cannot contain a tab' : undefined);
+  if (problem) throw new InputError(problem);
+  const body = (input.body ?? '').trim();
+  if (body === '') throw new InputError('body is empty');
+  return ['recap', 'write', ...scope, `--summary=${line}`, `--body=${body}`, '--no-sync'];
+}
+
+/** The answer of the recap list tool. */
+export async function recapListAnswer(input: { recap: RecapInput; run: RunCli }): Promise<string> {
+  const ran = await input.run(recapListArgs(input.recap));
+  if (ran.exitCode !== 0) throw new CliError(failureOf(ran));
+  // Only the newlines go: the last column of a row is empty for a missing recap.
+  return capped(ran.stdout.replace(/\n+$/, '') || 'There are no recaps yet.');
+}
+
+/** The answer of the recap read tool. Exit 1 is an answer: there is no recap of that period. */
+export async function recapReadAnswer(input: { recap: RecapInput; run: RunCli }): Promise<string> {
+  const ran = await input.run(recapReadArgs(input.recap));
+  if (ran.exitCode === 1) return ran.stderr.trim() || 'There is no recap of that period.';
+  if (ran.exitCode !== 0) throw new CliError(failureOf(ran));
+  return capped(ran.stdout.trim());
+}
+
+/** The answer of the recap write tool: the file it saved. The caller syncs after it. */
+export async function recapWriteAnswer(input: { recap: RecapInput; run: RunCli }): Promise<string> {
+  const ran = await input.run(recapWriteArgs(input.recap));
+  const path = ran.stdout.trim().split('\n').at(-1) ?? '';
+  if (ran.exitCode !== 0 || !path.endsWith('.md')) throw new CliError(failureOf(ran));
+  return `Saved the recap to ${path}.`;
+}
+
+/** The period of a recap, as the recap tools give it to the model. */
+const RECAP_PERIOD = {
+  type: 'string',
+  description:
+    'One local day, week, month or year: 2026-01-11, 2026-01-05..2026-01-11 (a week, by its first and last day), 2026-01, 2026, or today, yesterday, this-week, last-week, this-month, last-month, this-year or last-year. this-week and last-week start on the first day of the week of the user. 2026-W02 is the ISO week, from its Monday. The CLI resolves a word to the period it names.',
+} as const;
+
+/** The project of a recap, as the recap tools give it to the model. */
+const RECAP_PROJECT = {
+  type: 'string',
+  description:
+    'The recap of this one project. "." is the current project. Without it, the recap covers all entries of the period.',
+} as const;
+
+/** The recap list tool, without its name. */
+export const RECAP_LIST_TOOL = {
+  description:
+    'Shows which recaps of a period exist and whether they are up to date. With a period, it gives key=value lines (period, since, until, timezone, and open=yes while the period has not ended), a blank line, and one line for each scope, separated by tabs: the scope ((all) or a project), the count of entries, the state (missing, fresh, or stale when entries changed after the recap) and the summary of the recap. Without a period, it lists the saved recaps, newest period first: period, scope and summary.',
+  inputSchema: {
+    type: 'object',
+    properties: { period: RECAP_PERIOD, project: RECAP_PROJECT },
+  },
+} as const;
+
+/** The recap read tool, without its name. */
+export const RECAP_READ_TOOL = {
+  description:
+    'Returns the saved recap of one period in full: frontmatter (period, since, until, project, summary, the range of its entries and their count) and body.',
+  inputSchema: {
+    type: 'object',
+    properties: { period: RECAP_PERIOD, project: RECAP_PROJECT },
+    required: ['period'],
+  },
+} as const;
+
+/** The recap write tool, without its name. The bounds, the entries and their count come from the CLI. */
+export const RECAP_WRITE_TOOL = {
+  description:
+    'Saves the recap of one period, for all entries or for one project, and replaces the recap that was there. The bounds of the period, the range of its entries and their count are filled in. Answers with the path of the file.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      period: RECAP_PERIOD,
+      project: RECAP_PROJECT,
+      summary: {
+        type: 'string',
+        description: 'One line, at most 200 characters, without double quotes or tabs: the main result of the period.',
+      },
+      body: {
+        type: 'string',
+        description: 'Markdown: one section for each thread of work, as the recap skill describes.',
+      },
+    },
+    required: ['period', 'summary', 'body'],
+  },
+} as const;

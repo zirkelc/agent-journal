@@ -81,10 +81,10 @@ ls ~/agent-journal/2026-*.md | wc -l
 grep '^summary:' ~/agent-journal/2026-10-*.md
 
 # every entry for one project
-grep -rlE '^project: "?acme-dashboard"?$' ~/agent-journal
+grep -lE '^project: "?acme-dashboard"?$' ~/agent-journal/*.md
 
 # anywhere in an entry, body included
-grep -rli 'filter code' ~/agent-journal | tail -3
+grep -li 'filter code' ~/agent-journal/*.md | tail -3
 
 # one entry in full
 cat ~/agent-journal/2026-10-07T142000Z.md
@@ -96,6 +96,19 @@ The agent can also recall entries on its own. To try it, ask "What was that CSV 
   <source media="(prefers-color-scheme: dark)" srcset="assets/recall-dark.gif" />
   <img src="assets/recall-light.gif" alt="Claude Code is asked about a CSV export bug in another project, searches the journal, and answers from the entry with the bug, the fix, the option that was turned down, and the session to resume" />
 </picture>
+
+## Recaps
+
+Ask for a recap of a period, for example "recap yesterday", "recap last week" or "a monthly recap of this project". The agent uses the `recap` skill: it reads the entries of the period and saves one summary, with a section for each thread of work, its status, the decisions, the open points and the next steps. In Claude Code, you can also run the skill as `/agent-journal:recap last week`, and in Pi as `/skill:recap last week`.
+
+A period is a day, a week, a month or a year. A week starts on the first day of the week of your locale, or, on a machine whose locale names no region, of the country of the [`timezone`](#configuration). Its recap is named by its first and its last day. A recap covers all entries of the period, or only the entries of one project. It goes to the `recaps/` folder of the journal:
+
+```
+~/agent-journal/recaps/2026-11-30..2026-12-06.md            # all entries of one week
+~/agent-journal/recaps/projects/acme-dashboard/2026-12.md   # the entries of one project in December
+```
+
+A recap records which entries it covers. When you ask for the same recap again, the agent gives the saved one if no entry changed, and otherwise updates it from the new entries. A year recap is made from the recaps of its months.
 
 ## Install
 
@@ -188,6 +201,7 @@ The CLI is optional. You need it only to work with the journal from your shell. 
 | [`aj list`](docs/cli.md#aj-list)       | list entries, search or count them                               |
 | [`aj read`](docs/cli.md#aj-read)       | print entries in full, by ID or by period                        |
 | [`aj write`](docs/cli.md#aj-write)     | add an entry yourself                                            |
+| [`aj recap`](docs/cli.md#aj-recap)     | list, read and save the recaps of a period                       |
 | [`aj config`](docs/cli.md#aj-config)   | read and change the settings                                     |
 | [`aj sync`](docs/cli.md#aj-sync)       | commit the journal folder and push it, see [Git sync](#git-sync) |
 | [`aj install`](docs/cli.md#aj-install) | find the agents on this machine and wire each one up             |
@@ -213,6 +227,9 @@ host=macbook
 
 # user=<account name>, or empty to record none
 user=chris
+
+# timezone=<zone name>
+timezone=Europe/Berlin
 ```
 
 If you have the [CLI](#cli) installed, you can change the config with `agent-journal config set <key> <value>`:
@@ -221,6 +238,7 @@ If you have the [CLI](#cli) installed, you can change the config with `agent-jou
 - `sync`: set it to `git` to commit and push the journal folder after each write, see [Git sync](#git-sync). Default: off.
 - `host`: the machine name each entry records. If not set, the local host name on macOS, else the host name without its domain. If set to empty (`host=`), entries record no host.
 - `user`: the account name each entry records. If not set, the login name. If set to empty (`user=`), entries record no user.
+- `timezone`: the time zone of the days that the filters and periods take, such as `Europe/Berlin`. If not set, the time zone of the machine. Set it on every machine that shares a journal, so that all of them agree on what "yesterday" is, also a server that runs in UTC. On a machine whose locale names no region, such as a server with the `C` locale, the country of the time zone also gives the first day of the week.
 
 > [!TIP]
 > With git sync, one journal can hold entries from several machines. `host` and `user` tell you where an entry was written, and so where you can resume its session. Set a stable name if the system's name changes or tells more than you want to share, for example `aj config set host macbook`. `aj config unset host` gives the system's name back.
@@ -253,7 +271,7 @@ When sync is on, `aj sync` runs:
 - after `aj write`.
 - when you run `aj sync` yourself.
 
-Each sync commits every file in the journal folder. The commit names a single new entry by its ID and summary. Then it pulls the commits that this machine does not have (from your other machines, or a README you created the repository with) and rebases onto them. It does this also when there is nothing to push, so a machine that only reads the journal also gets the new entries. The sync at the end of a session does not pull first (`aj sync --no-pull`), so the exit does not wait for it; the next session pulls when it starts. Entries have unique file names, so the rebase does not conflict. Then it pushes the current branch. If the pull or the push fails (no network, no credentials), the commit stays, and the next sync tries again. A sync commits nothing on a detached HEAD or while a merge, rebase or bisect is open.
+Each sync commits every file in the journal folder. The commit names a single new entry by its ID and summary. Then it pulls the commits that this machine does not have (from your other machines, or a README you created the repository with) and rebases onto them. It does this also when there is nothing to push, so a machine that only reads the journal also gets the new entries. The sync at the end of a session does not pull first (`aj sync --no-pull`), so the exit does not wait for it; the next session pulls when it starts. Entries have unique file names, so the rebase does not conflict. A [recap](#recaps) has one file for each period, so two machines can change the same one. In that case, the recap of the machine that syncs wins. Then it pushes the current branch. If the pull or the push fails (no network, no credentials), the commit stays, and the next sync tries again. A sync commits nothing on a detached HEAD or while a merge, rebase or bisect is open.
 
 A sync never waits for input: git does not prompt for a password, ssh runs in batch mode (also with your own `core.sshCommand`), and the journal's commits are not signed, so no passphrase dialog opens.
 

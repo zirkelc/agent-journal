@@ -7,9 +7,8 @@ import {
   IS_ASK_ON,
   PANE_ID,
   PLUGIN,
-  TOOL_LIST,
-  TOOL_READ,
-  toolName,
+  TOOL_NAMES,
+  TOOLS,
 } from '../hooks/names.js';
 import { journal, PANE, RECALL, SESSION, textOf, world } from './world.js';
 
@@ -30,12 +29,12 @@ if (IS_ASK_ON) {
       await $.session.start(SESSION);
 
       // Assert
-      expect(kept.registered.tools).toEqual(['list', 'read', 'write']);
+      expect(kept.registered.tools).toEqual(['list', 'read', 'recap_list', 'recap_read', 'recap_write', 'write']);
       expect(kept.registered.commands).toEqual([COMMAND]);
       expect(kept.registered.agents.length).toBe(1);
       const agent = kept.registered.agents[0]!;
       expect(agent.model).toBe('inherit');
-      expect(agent.tools).toEqual([toolName(TOOL_LIST), toolName(TOOL_READ)]);
+      expect(agent.tools).toEqual([TOOL_NAMES.LIST, TOOL_NAMES.READ]);
       expect(agent.disallowedTools).toEqual(['Write', 'Edit', 'NotebookEdit', 'Bash']);
     });
 
@@ -49,7 +48,7 @@ if (IS_ASK_ON) {
 
       // Assert
       expect(offer.isOffered).toBe(false);
-      const deferred = kept.registered.toolSpecs.filter((spec) => [TOOL_LIST, TOOL_READ].includes(spec.name));
+      const deferred = kept.registered.toolSpecs.filter((spec) => spec.name === TOOLS.LIST || spec.name === TOOLS.READ);
       expect(deferred.map((spec) => spec.isDeferred)).toEqual([true, true]);
     });
 
@@ -223,7 +222,7 @@ if (IS_ASK_ON) {
       // Act
       const spawn = await $.tool.check({ tool: 'Agent', input: { subagent_type: AGENT_TYPE } });
       const tools = await Promise.all(
-        [TOOL_LIST, TOOL_READ].map((name) => $.tool.check({ tool: toolName(name), input: {} })),
+        [TOOL_NAMES.LIST, TOOL_NAMES.READ].map((tool) => $.tool.check({ tool, input: {} })),
       );
 
       // Assert
@@ -242,7 +241,7 @@ if (IS_ASK_ON) {
 
       // Assert
       expect(kept.registered.commands).toEqual([COMMAND]);
-      expect(kept.registered.tools).toEqual(['list', 'read', 'write']);
+      expect(kept.registered.tools).toEqual(['list', 'read', 'recap_list', 'recap_read', 'recap_write', 'write']);
       expect(kept.registered.agents.length).toBe(0);
       expect(COMMAND_DESCRIPTION).toBe('Open the journal');
     });

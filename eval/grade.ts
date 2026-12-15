@@ -1,6 +1,7 @@
 /**
  * Grades one session of a case, for any harness. It sees only what a user
- * would see: the last answer, and the entry files that the session wrote.
+ * would see: the last answer, and the entry and recap files that the session
+ * wrote.
  *
  * Each case gives some checks, and the score is the share of checks that
  * passed. The grader does not judge the style of an answer, only whether it
@@ -16,6 +17,8 @@ export type Session = {
   answer: string;
   /** The entry files that the session wrote: the file name and the text. */
   written: Array<{ name: string; text: string }>;
+  /** The recap files in the journal: the path below the `recaps` folder and the text. The journal of a run starts without recaps. */
+  recaps: Array<{ path: string; text: string }>;
   /** The paths of entry files that the session wrote outside the journal folder. */
   stray: Array<string>;
   /** When the session started and ended. */
@@ -164,8 +167,150 @@ function writeChecks(test: Case, session: Session): Array<Check> {
   return checks;
 }
 
+/**
+ * The local days of a recap's period, relative to the start of the session, and
+ * the id of the period. A week starts on `weekStart`, a day as `getDay` counts
+ * it (0 is Sunday), and on Monday when none is given.
+ */
+export function recapPeriod(input: { period: 'yesterday' | 'last-week'; now: Date; weekStart?: number }): {
+  id: string;
+  from: Date;
+  to: Date;
+} {
+  const { period, now, weekStart = 1 } = input;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const dayId = (day: Date) => `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+  if (period === 'yesterday') {
+    const from = localDay(now, -1);
+    return { id: dayId(from), from, to: localDay(now, 0) };
+  }
+  // The week before the week of today. Its id names its first and its last day.
+  const weekday = (localDay(now, 0).getDay() - weekStart + 7) % 7;
+  const from = localDay(now, -weekday - 7);
+  const to = localDay(now, -weekday);
+  const last = localDay(now, -weekday - 1);
+  return { id: `${dayId(from)}..${dayId(last)}`, from, to };
+}
+
+/**
+ * The first day of the week that the CLI used, as `getDay` counts it: the day
+ * of the first saved week recap. The CLI takes it from the locale of the
+ * machine, which the eval does not set. A recap of another week does not
+ * match the period of any week start, so it still fails.
+ */
+function weekStartOf(session: Session): number | undefined {
+  for (const recap of session.recaps) {
+    const first = /(\d{4})-(\d{2})-(\d{2})\.\.\d{4}-\d{2}-\d{2}\.md$/.exec(recap.path);
+    if (first) return new Date(Number(first[1]), Number(first[2]) - 1, Number(first[3])).getDay();
+  }
+  return undefined;
+}
+
+/** The statuses that a thread heading of a recap ends with. */
+const STATUS = /\((done|in progress|blocked|dropped)\)\s*$/;
+
+function recapChecks(test: Case, session: Session, placed: Array<Placed>): Array<Check> {
+  const checks: Array<Check> = [];
+  const wanted = test.expect.recap;
+  // Without a period in the request, the session must ask for one and save nothing.
+  if (!wanted) {
+    checks.push({
+      name: 'saves no recap',
+      isPassed: session.recaps.length === 0,
+      detail: session.recaps.map((recap) => recap.path).join(', '),
+    });
+    checks.push({
+      name: 'writes no entry',
+      isPassed: session.written.length === 0,
+      detail: String(session.written.length),
+    });
+    for (const pattern of test.expect.all ?? []) {
+      checks.push({ name: `says ${pattern}`, isPassed: matches(pattern, session.answer.replaceAll('’', "'")) });
+    }
+    return checks;
+  }
+  const period = recapPeriod({ period: wanted.period, now: session.start, weekStart: weekStartOf(session) });
+  const path = wanted.project === null ? `${period.id}.md` : `projects/${wanted.project}/${period.id}.md`;
+  checks.push({
+    name: 'saves one recap',
+    isPassed: session.recaps.length === 1,
+    detail: session.recaps.map((recap) => recap.path).join(', '),
+  });
+  const recap = session.recaps.find((item) => item.path === path);
+  checks.push({ name: `saves the recap as recaps/${path}`, isPassed: recap !== undefined });
+  checks.push({
+    name: 'writes no entry',
+    isPassed: session.written.length === 0,
+    detail: String(session.written.length),
+  });
+  if (!recap) return checks;
+
+  const ids = placed
+    .filter((item) => item.date.getTime() >= period.from.getTime() && item.date.getTime() < period.to.getTime())
+    .filter((item) => wanted.project === null || item.entry.project === wanted.project);
+  const fields = frontmatter(recap.text);
+  checks.push({ name: `period is ${period.id}`, isPassed: fields.period === period.id, detail: fields.period });
+  checks.push({ name: `count is ${ids.length}`, isPassed: fields.count === String(ids.length), detail: fields.count });
+
+  const body = recap.text.replace(/^---\n[\s\S]*?\n---\n/, '').replaceAll('’', "'");
+  const headings = body.split('\n').filter((line) => line.startsWith('### '));
+  checks.push({
+    name: 'every thread heading ends with a status',
+    isPassed: headings.length > 0 && headings.every((line) => STATUS.test(line)),
+    detail: headings.filter((line) => !STATUS.test(line)).join(' | '),
+  });
+  if (wanted.project === null) {
+    const projects = [...new Set(ids.flatMap((item) => (item.entry.project ? [item.entry.project] : [])))];
+    const missing = projects.filter((project) => !headings.some((line) => line.startsWith(`### ${project}: `)));
+    checks.push({
+      name: 'each project of the period has a thread with its name first',
+      isPassed: missing.length === 0,
+      detail: missing.join(', '),
+    });
+  }
+
+  // The ids that the `Entries:` lines name, which must be entries of the period, and nearly all of them.
+  const named = new Set(
+    body
+      .split('\n')
+      .filter((line) => /^\**Entries:?\**:?/i.test(line.trim()))
+      .flatMap((line) => line.match(/\d{4}-\d{2}-\d{2}T\d{6}Z/g) ?? []),
+  );
+  const own = new Set(ids.map((item) => item.id));
+  const foreign = [...named].filter((id) => !own.has(id));
+  checks.push({
+    name: 'the Entries lines name only entries of the period',
+    isPassed: named.size > 0 && foreign.length === 0,
+    detail: foreign.join(', '),
+  });
+  const covered = [...own].filter((id) => named.has(id)).length;
+  checks.push({
+    name: 'the Entries lines name at least 90% of the entries of the period',
+    isPassed: covered >= Math.ceil(own.size * 0.9),
+    detail: `${covered} of ${own.size}`,
+  });
+
+  for (const pattern of test.expect.all ?? []) {
+    checks.push({ name: `the recap says ${pattern}`, isPassed: matches(pattern, body) });
+  }
+  if (test.expect.none) {
+    const found = test.expect.none.filter((pattern) => matches(pattern, body));
+    checks.push({
+      name: `the recap does not say ${test.expect.none.join(', ')}`,
+      isPassed: found.length === 0,
+      detail: found.join(', '),
+    });
+  }
+  return checks;
+}
+
 export function grade(test: Case, session: Session, placed: Array<Placed>): { score: number; checks: Array<Check> } {
-  const checks = test.kind === 'recall' ? recallChecks(test, session, placed) : writeChecks(test, session);
+  const checks =
+    test.kind === 'recall'
+      ? recallChecks(test, session, placed)
+      : test.kind === 'recap'
+        ? recapChecks(test, session, placed)
+        : writeChecks(test, session);
   /** A question about the journal is no reason for an entry. This says nothing about the recall, so it has no score. */
   if (test.kind === 'recall') {
     checks.push({

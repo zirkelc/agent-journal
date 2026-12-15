@@ -38,6 +38,8 @@ import {
   HOST,
   isClean,
   type Mode,
+  recapsOf,
+  runsIn,
   pickZone,
   pool,
   type Record_,
@@ -56,6 +58,9 @@ process.env.TZ = TZ;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PI = join(ROOT, 'node_modules', '.bin', 'pi');
 const EXTENSION = join(ROOT, 'pi', 'extensions', 'agent-journal.ts');
+
+/** The skills of the package, which Pi loads from its manifest when it installs the package. */
+const SKILLS = join(ROOT, 'pi', 'skills');
 /** How long one message may take before the session counts as stuck. */
 const MESSAGE_TIMEOUT_MS = 5 * 60_000;
 
@@ -104,6 +109,8 @@ function startPi(options: { cwd: string; home: string; agentDir: string; base: s
       '-e',
       EXTENSION,
       '--no-skills',
+      '--skill',
+      SKILLS,
       '--no-prompt-templates',
       '--no-context-files',
       '--no-themes',
@@ -259,9 +266,11 @@ async function runOne(test: Case, mode: Mode, repeat: number, model: string): Pr
   }
 
   const modelId = model.split('/').at(-1)!;
+  const recaps = recapsOf(run.journalDir);
   const session: Session = {
     answer,
     written,
+    recaps,
     stray,
     start,
     end,
@@ -286,6 +295,7 @@ async function runOne(test: Case, mode: Mode, repeat: number, model: string): Pr
     checks: graded.checks,
     answer,
     written: written.map((file) => file.text),
+    recaps: recaps.map((recap) => `${recap.path}\n${recap.text}`),
     toolCalls,
     tokens: stats.tokens ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     cost: stats.cost ?? 0,
@@ -313,17 +323,19 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const out = values.out ?? join(ROOT, 'eval', 'results', new Date().toISOString().replaceAll(':', '').slice(0, 15));
   mkdirSync(out, { recursive: true });
   const jobs = cases.flatMap((test) =>
-    modes.flatMap((mode) =>
-      Array.from({ length: repeats }, (_, repeat) => async () => {
-        const record = await runOne(test, mode, repeat, values.model!);
-        writeFileSync(join(out, `${test.id}.${mode}.${repeat}.json`), `${JSON.stringify(record, null, 2)}\n`);
-        const calls = record.toolCalls.map((call) => call.name).join(' ');
-        console.log(
-          `${test.id} ${mode} #${repeat}: score ${record.score.toFixed(2)}, $${record.cost.toFixed(3)}, ${record.toolCalls.length} calls (${calls})${record.error ? `, error: ${record.error}` : ''}`,
-        );
-        return record;
-      }),
-    ),
+    modes
+      .filter((mode) => runsIn(test, mode))
+      .flatMap((mode) =>
+        Array.from({ length: repeats }, (_, repeat) => async () => {
+          const record = await runOne(test, mode, repeat, values.model!);
+          writeFileSync(join(out, `${test.id}.${mode}.${repeat}.json`), `${JSON.stringify(record, null, 2)}\n`);
+          const calls = record.toolCalls.map((call) => call.name).join(' ');
+          console.log(
+            `${test.id} ${mode} #${repeat}: score ${record.score.toFixed(2)}, $${record.cost.toFixed(3)}, ${record.toolCalls.length} calls (${calls})${record.error ? `, error: ${record.error}` : ''}`,
+          );
+          return record;
+        }),
+      ),
   );
   console.log(`${jobs.length} sessions with ${values.model} in ${TZ}, ${values.jobs} at a time, into ${out}`);
   await pool(jobs, Number(values.jobs));

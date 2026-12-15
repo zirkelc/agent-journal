@@ -45,6 +45,8 @@ import {
   HOST,
   isClean,
   type Mode,
+  recapsOf,
+  runsIn,
   pickZone,
   pool,
   type Record_,
@@ -78,6 +80,8 @@ const ALLOWED_TOOLS = [
   'Grep',
   'Glob',
   'ToolSearch',
+  /** The recap cases run the skill of the plugin. */
+  'Skill',
   ...['ls', 'cat', 'head', 'tail', 'grep', 'awk', 'sort', 'uniq', 'wc', 'date', 'cd', 'find', 'pwd', 'echo'].map(
     (command) => `Bash(${command}:*)`,
   ),
@@ -319,9 +323,11 @@ async function runOne(test: Case, mode: Mode, repeat: number, model: string): Pr
     renameSync(path, join(run.base, 'stray', basename(path)));
   }
 
+  const recaps = recapsOf(run.journalDir);
   const session: Session = {
     answer,
     written,
+    recaps,
     stray,
     start,
     end,
@@ -356,6 +362,7 @@ async function runOne(test: Case, mode: Mode, repeat: number, model: string): Pr
     checks: graded.checks,
     answer,
     written: written.map((file) => file.text),
+    recaps: recaps.map((recap) => `${recap.path}\n${recap.text}`),
     toolCalls,
     tokens: tokensOf(results),
     cost,
@@ -383,17 +390,19 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     join(ROOT, 'eval', 'results', `claude-code-${new Date().toISOString().replaceAll(':', '').slice(0, 15)}`);
   mkdirSync(out, { recursive: true });
   const jobs = cases.flatMap((test) =>
-    modes.flatMap((mode) =>
-      Array.from({ length: repeats }, (_, repeat) => async () => {
-        const record = await runOne(test, mode, repeat, values.model!);
-        writeFileSync(join(out, `${test.id}.${mode}.${repeat}.json`), `${JSON.stringify(record, null, 2)}\n`);
-        const calls = record.toolCalls.map((call) => call.name).join(' ');
-        console.log(
-          `${test.id} ${mode} #${repeat}: score ${record.score.toFixed(2)}, $${record.cost.toFixed(3)}, ${record.toolCalls.length} calls (${calls})${record.error ? `, error: ${record.error}` : ''}`,
-        );
-        return record;
-      }),
-    ),
+    modes
+      .filter((mode) => runsIn(test, mode))
+      .flatMap((mode) =>
+        Array.from({ length: repeats }, (_, repeat) => async () => {
+          const record = await runOne(test, mode, repeat, values.model!);
+          writeFileSync(join(out, `${test.id}.${mode}.${repeat}.json`), `${JSON.stringify(record, null, 2)}\n`);
+          const calls = record.toolCalls.map((call) => call.name).join(' ');
+          console.log(
+            `${test.id} ${mode} #${repeat}: score ${record.score.toFixed(2)}, $${record.cost.toFixed(3)}, ${record.toolCalls.length} calls (${calls})${record.error ? `, error: ${record.error}` : ''}`,
+          );
+          return record;
+        }),
+      ),
   );
   console.log(`${jobs.length} sessions with ${values.model} in ${TZ}, ${values.jobs} at a time, into ${out}`);
   await pool(jobs, Number(values.jobs));

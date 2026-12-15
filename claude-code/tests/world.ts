@@ -1,6 +1,6 @@
 import type { Args, On } from 'claude-code';
 import { mock } from 'claude-code/testing';
-import { COMMAND, PANE_ID, PLUGIN, toolName } from '../hooks/names.js';
+import { COMMAND, PANE_ID, PLUGIN, TOOL_PREFIX } from '../hooks/names.js';
 
 /** One TSV line of `list` down a pipe. */
 export const line = (id: string, project: string, summary: string): string => `${id}\t${project}\t${summary}`;
@@ -14,10 +14,14 @@ export type Script = {
   list?: string | ((argv: ReadonlyArray<string>) => string);
   read?: string;
   context?: string;
+  /** What `recap` prints, for each of its actions. */
+  recap?: string;
   /** What `write` prints: the new entry's path. */
   write?: string;
   /** Whether the config turns sync on, as `config` prints it. */
   isSyncOn?: boolean;
+  /** The zone that `config` prints as `timezone`; none when not given. */
+  timeZone?: string;
   /** What `sync` prints; off when not given. */
   sync?: string;
   /** A sync waits for this before it answers, so a test can end the session while one runs. */
@@ -88,7 +92,7 @@ export function world(on: On, script: Script = {}) {
   on('tool.register', ($, e) => {
     registered.tools.push(e.name);
     registered.toolSpecs.push(e);
-    return { value: { tool: toolName(e.name) } };
+    return { value: { tool: `${TOOL_PREFIX}${e.name}` } };
   });
   /** The tool of each permission check, in order: in auto mode, a check can go to the classifier. */
   const checks: Array<string> = [];
@@ -100,7 +104,7 @@ export function world(on: On, script: Script = {}) {
   on('tool.check', ($, e, next) => {
     checks.push(e.tool);
     if (script.removed?.includes(e.tool)) throw new Error(`no tool named "${e.tool}" in this session`);
-    if (registered.tools.some((name) => toolName(name) === e.tool)) return { decision: 'ask' };
+    if (registered.tools.some((name) => `${TOOL_PREFIX}${name}` === e.tool)) return { decision: 'ask' };
     return script.otherVerdict ? { decision: script.otherVerdict } : next(e);
   });
   on('agent.register', ($, e) => (registered.agents.push(e), { value: { agent: `${PLUGIN}:${e.name}` } }));
@@ -171,7 +175,7 @@ export function world(on: On, script: Script = {}) {
       return { value: { exitCode: 1, stdout: '', stderr: `${command} failed\n` } } as never;
     const stdout =
       command === 'config'
-        ? `journal_dir=${JOURNAL_DIR}\njournal_dir_from=config\nsync=${script.isSyncOn ? 'git' : 'off'}\n`
+        ? `journal_dir=${JOURNAL_DIR}\njournal_dir_from=config\nsync=${script.isSyncOn ? 'git' : 'off'}\n${script.timeZone ? `timezone=${script.timeZone}\n` : ''}`
         : command === 'sync'
           ? (script.sync ?? 'sync is off\n')
           : command === 'list' && typeof script.list === 'function'

@@ -3,6 +3,8 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpath
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inject } from 'vitest';
+import { renderTemplate } from '../scripts/render-template.ts';
+import type { Harness } from '../shared/lib/tools.ts';
 
 /**
  * Git reads these to decide which repository it is in, ahead of the directory it
@@ -79,6 +81,9 @@ export function tempDir(prefix: string): string {
   return realpathSync(mkdtempSync(join(inject('tmp'), prefix)));
 }
 
+/** The plugin folders, each of which carries the templates compiled for it. */
+export type Plugin = Harness;
+
 export function fixture(instructions?: string): Fixture {
   const home = tempDir('fixture-');
   const root = join(home, 'plugin');
@@ -99,7 +104,11 @@ export function fixture(instructions?: string): Fixture {
   mkdirSync(join(root, 'templates'), { recursive: true });
   writeFileSync(
     join(root, 'templates', 'INSTRUCTIONS.md'),
-    instructions ?? readFileSync(join(ROOT, 'shared', 'templates', 'INSTRUCTIONS.md'), 'utf8'),
+    instructions ??
+      renderTemplate({
+        plugin: 'pi',
+        template: readFileSync(join(ROOT, 'shared', 'templates', 'INSTRUCTIONS.md'), 'utf8'),
+      }),
   );
   copyFileSync(join(ROOT, 'shared', 'templates', 'RECALL.md'), join(root, 'templates', 'RECALL.md'));
 

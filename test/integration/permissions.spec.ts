@@ -2,11 +2,11 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { TOOL_WRITE, toolName } from '../../claude-code/hooks/names.ts';
+import { TOOL_NAMES } from '../../claude-code/hooks/names.ts';
 import { ROOT } from '../helpers.ts';
 import { ISOLATED_ARGS, removeLeftovers, SESSION_TIMEOUT_MS, setup } from './session.ts';
 
-const WRITE_TOOL = toolName(TOOL_WRITE);
+const WRITE_TOOL = TOOL_NAMES.WRITE;
 
 const MODES = ['default', 'acceptEdits', 'dontAsk', 'plan', 'auto', 'bypassPermissions'] as const;
 type Mode = (typeof MODES)[number];

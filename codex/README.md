@@ -1,6 +1,6 @@
 # Agent Journal for Codex
 
-[Agent Journal](https://github.com/zirkelc/agent-journal) is a journal that your agent writes itself: one small markdown file for each milestone, in a format that is easy to read and to search with `grep`. This folder is the plugin for [Codex](https://developers.openai.com/codex). It gives each session the rules for the journal and three tools to read and write it, and syncs the journal with git when you turn sync on. It works in the Codex CLI, in the Codex desktop app and in the IDE extension, which all read the same plugins.
+[Agent Journal](https://github.com/zirkelc/agent-journal) is a journal that your agent writes itself: one small markdown file for each milestone, in a format that is easy to read and to search with `grep`. This folder is the plugin for [Codex](https://developers.openai.com/codex). It gives each session the rules for the journal and the tools to read and write it, a `recap` skill that saves recaps of a period, and syncs the journal with git when you turn sync on. It works in the Codex CLI, in the Codex desktop app and in the IDE extension, which all read the same plugins.
 
 > [!NOTE]
 > This page describes only the Codex plugin. For the entry format, the configuration, git sync and the CLI, see the [main README](../README.md).
@@ -32,11 +32,13 @@ Codex trusts a hook only for the exact files of the plugin. Each update changes 
 
 ## Tools
 
-The model reads and writes the journal with three tools of the plugin's MCP server. Codex shows them to the model as `mcp__agent_journal__list`, `mcp__agent_journal__read` and `mcp__agent_journal__write`. They are the same tools that the Claude Code plugin and the Pi extension give:
+The model reads and writes the journal with the tools of the plugin's MCP server. Codex shows them to the model with the prefix `mcp__agent_journal__`, for example `mcp__agent_journal__write`. They are the same tools that the Claude Code plugin and the Pi extension give:
 
 - `list` lists entries by project, branch, commit, date or period, directory, host, user or agent, searches the summaries and bodies with regex terms, and counts the matches per project, branch, day, host, user or agent.
-- `read` returns entries in full: the latest, one or more by ID, or all the entries of a day, a month or a year.
+- `read` returns entries in full: the latest, one or more by ID, or all the entries of a day, an ISO week, a month or a year.
 - `write` adds one entry. The model gives only the summary and the body. The tool sets the date, the project, the directory, the host, the user, the agent and the session from what Codex sends with each call.
+
+- `recap_list`, `recap_read` and `recap_write` show the state of the recaps of a period, read one, and save one. The `recap` skill uses them.
 
 Codex gives the tools to every thread, also to subagents. The server refuses a `write` from a subagent, so only the main conversation writes entries.
 
@@ -44,7 +46,7 @@ Codex gives the tools to every thread, also to subagents. The server refuses a `
 
 Codex does not run an MCP server in its sandbox, so the plugin writes to the journal folder without a writable root for it, in every sandbox mode.
 
-Codex asks for no approval before a call of these tools, because of their annotations: `list` and `read` are read-only, and `write` only adds a file and does not reach the network. A stricter approval setting of your own, for example `default_tools_approval_mode = "prompt"` for the plugin's server, makes Codex ask.
+Codex asks for no approval before a call of these tools, because of their annotations: `list`, `read`, `recap_list` and `recap_read` are read-only, `write` only adds a file, and `recap_write` replaces only the recap of its period, which is made from the entries and can be made again. No tool reaches the network. A stricter approval setting of your own, for example `default_tools_approval_mode = "prompt"` for the plugin's server, makes Codex ask.
 
 ## Rules
 

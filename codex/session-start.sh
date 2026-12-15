@@ -49,7 +49,7 @@ case $(printf '%s' "${AGENT_JOURNAL_TOOLS:-}" | tr '[:upper:]' '[:lower:]' | tr 
   *)
     if [ -r "$PLUGIN_ROOT/node.sh" ]; then
       . "$PLUGIN_ROOT/node.sh"
-      (cd "$PLUGIN_ROOT" && journal_find_node) && tools=mcp__agent_journal__
+      (cd "$PLUGIN_ROOT" && journal_find_node) && tools=1
     fi
     ;;
 esac
@@ -68,7 +68,7 @@ out=$("$PLUGIN_ROOT/scripts/agent-journal" context \
   --cwd "$cwd" \
   --session-id "$session_id" \
   --agent "$(journal_agent codex)" \
-  ${tools:+--tools "$tools"} 2>/dev/null) || exit 0
+  ${tools:+--tools} 2>/dev/null) || exit 0
 [ -n "$out" ] || exit 0
 
 printf '%s\n' "$out" | journal_emit_context
