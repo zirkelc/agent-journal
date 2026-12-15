@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/zirkelc/agent-journal/compare/v0.11.2...v0.12.0) (2026-12-15)
+
+
+### Features
+
+* add recaps, saved summaries of a day, week, month or year ([63dbb62](https://github.com/zirkelc/agent-journal/commit/63dbb62f01af661bc0e3e82a247f055175176543))
+
+
+### Tests
+
+* take the Claude Code tool names from the shared prefixes in the plugin spec ([f686b87](https://github.com/zirkelc/agent-journal/commit/f686b87fe10486e9e400efdde574ec85ee8c3d84))
+
 ## [0.11.2](https://github.com/zirkelc/agent-journal/compare/v0.11.1...v0.11.2) (2026-12-11)
 
 
