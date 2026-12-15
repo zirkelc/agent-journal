@@ -12,11 +12,17 @@ import {
 import { dirname, join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { MAX_OUTPUT, TOOL_PREFIXES, TOOLS } from '../shared/lib/tools.ts';
-import { TOOL_NAMES } from '../claude-code/hooks/names.ts';
+import { MAX_OUTPUT, TOOL_PREFIXES, TOOLS, toolNamesOf } from '../shared/lib/tools.ts';
 import { TOOL_NAMES as PI_TOOL_NAMES } from '../pi/extensions/agent-journal.ts';
 import { renderTemplate } from '../scripts/render-template.ts';
 import { baseEnv, fixture, type Plugin, ROOT } from './helpers.js';
+
+/**
+ * From the shared prefixes, not from the mod: a module under `claude-code/`
+ * makes Vite read its tsconfig, which extends types that Claude Code writes
+ * only when it loads the plugin, so they are missing in a fresh checkout.
+ */
+const TOOL_NAMES = toolNamesOf(TOOL_PREFIXES['claude-code']);
 
 /**
  * A manifest is only read by its agent, at install time, on someone else's
