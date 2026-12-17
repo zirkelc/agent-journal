@@ -54,8 +54,16 @@ export const MAX_LIMIT = 200;
 /** The most characters of one CLI answer handed on, for the same reason. */
 export const MAX_OUTPUT = 40_000;
 
-/** The most characters of a summary, as the CLI counts them. */
-const MAX_SUMMARY = 200;
+/**
+ * The most characters of the entries that one read asks the CLI for. It
+ * leaves room under MAX_OUTPUT for the note that names what is left, so the
+ * answer is never cut in the middle of an entry.
+ */
+export const MAX_READ_CHARS = MAX_OUTPUT - 2_000;
+
+/** How `read` gives each entry: in full, or as its line of `list` and its body. */
+export const READ_FORMATS = ['full', 'compact'] as const;
+export type ReadFormat = (typeof READ_FORMATS)[number];
 
 /**
  * The environment variable that turns the tools off: `off`, `0` or `false`.
@@ -75,14 +83,11 @@ const PERIOD =
 export const isPeriod = (value: string): boolean => PERIOD.test(value.trim());
 
 /**
- * Why the CLI would refuse a summary, or undefined when it takes it. The CLI
- * checks this too, but only after it keeps a draft folder for each refusal,
- * and a model that retries makes many.
+ * Why the CLI would refuse a summary, or undefined when it takes it. The
+ * length is left to the CLI, since its limit is a setting.
  */
 export function summaryProblem(summary: string): string | undefined {
-  const length = [...summary].length;
   if (summary === '') return 'summary is empty';
-  if (length > MAX_SUMMARY) return `summary is ${length} characters, and the limit is ${MAX_SUMMARY}`;
   if (/["\n\r]/.test(summary)) return 'summary cannot contain a double quote or a newline';
   return undefined;
 }
@@ -121,26 +126,57 @@ export function withOlder(text: string, counts: string): string {
   const found = CUT_NOTE.exec(lines.at(-1) ?? '');
   if (!found) return text;
   const from = Number(found[1]);
+  const noteOf = (shown: number) => olderNote({ from, next: from - 1 + shown, counts });
+  const rows = lines.slice(0, -1);
+  if (noteOf(rows.length) === undefined) return text;
+  while (rows.length > 0 && [...rows, noteOf(rows.length)].join('\n').length > MAX_OUTPUT) rows.shift();
+  return [...rows, noteOf(rows.length)].join('\n');
+}
+
+/**
+ * The note on the older matches that a cut list or read left out: from match
+ * `from` to `next`, of the total that the counts by date give, back to their
+ * oldest day. Undefined when the counts do not give both, or nothing is left.
+ */
+function olderNote(input: { from: number; next: number; counts: string }): string | undefined {
+  const { from, next, counts } = input;
   const total = Number(/^total\t(\d+)$/m.exec(counts)?.[1]);
   const oldest = counts
     .split('\n')
     .map((row) => /^\d+\t(\d{4}-\d{2}-\d{2})$/.exec(row)?.[1])
     .filter((day) => day !== undefined)
     .sort()[0];
-  if (!Number.isFinite(total) || !oldest) return text;
-  const note = (shown: number) => {
-    const next = from - 1 + shown;
-    const older = total - next;
-    const left =
-      older === 1
-        ? `1 older match, back to ${oldest}, is not in this result: call again with offset ${next} before you answer about it.`
-        : `${older} older matches, back to ${oldest}, are not in this result: call again with offset ${next} before you answer about them.`;
-    return `matches ${from} to ${next} of ${total}, counted from the newest. ${left}`;
-  };
-  const rows = lines.slice(0, -1);
-  if (total - (from - 1 + rows.length) <= 0) return text;
-  while (rows.length > 0 && [...rows, note(rows.length)].join('\n').length > MAX_OUTPUT) rows.shift();
-  return [...rows, note(rows.length)].join('\n');
+  if (!Number.isFinite(total) || !oldest) return undefined;
+  const older = total - next;
+  if (older <= 0) return undefined;
+  const left =
+    older === 1
+      ? `1 older match, back to ${oldest}, is not in this result: call again with offset ${next} before you answer about it.`
+      : `${older} older matches, back to ${oldest}, are not in this result: call again with offset ${next} before you answer about them.`;
+  return `matches ${from} to ${next} of ${total}, counted from the newest. ${left}`;
+}
+
+/**
+ * A read of a period whose last line names the offset of older entries, with
+ * that line replaced by the note of the list: how many older entries are left
+ * and back to which day. The counts come from a list of the same period and
+ * filters by date. Any other read stays as it is.
+ */
+export async function withOlderEntries(input: {
+  which: ReadonlyArray<string>;
+  filters: ReadQuery;
+  text: string;
+  run: RunCli;
+}): Promise<string> {
+  const { which, filters, text, run } = input;
+  const lines = text.split('\n');
+  const found = CUT_NOTE.exec(lines.at(-1) ?? '');
+  if (!found || which.length !== 1) return text;
+  const { format: _format, limit: _limit, offset: _offset, ...rest } = filters;
+  const counted = await run(listArgs({ ...rest, date: which[0], by: 'date' }));
+  if (counted.exitCode !== 0) return text;
+  const note = olderNote({ from: Number(found[1]), next: Number(found[3]), counts: counted.stdout });
+  return note === undefined ? text : [...lines.slice(0, -1), note].join('\n');
 }
 
 /**
@@ -187,8 +223,11 @@ export type Filters = {
   offset?: number;
 };
 
+/** What `read` takes besides the entries: the filters of a period, and the format of each entry. */
+export type ReadQuery = Filters & { format?: ReadFormat };
+
 /** What `list` looks for: the filters, the search terms, and the field to count the matches by. */
-export type Query = Filters & {
+export type Query = ReadQuery & {
   /** Each term is a regex that must match one line of the entry. */
   terms?: ReadonlyArray<string>;
   /** Whether the terms are plain text rather than regexes. */
@@ -273,13 +312,19 @@ export function listArgs(query: Query, maxLimit = MAX_LIMIT): Array<string> {
  * matches one entry), or one period. Only a period takes the filters and a
  * page: the CLI refuses them with anything else, so they are left out there.
  */
-export function readArgs(which: ReadonlyArray<string>, filters: Filters = {}): Array<string> {
+export function readArgs(which: ReadonlyArray<string>, filters: ReadQuery = {}): Array<string> {
   if (which.length === 0) {
     throw new InputError(
       'which is missing. The read tool takes which, a list: ["latest"], one or more entry ids, or one period such as ["2026-10"]. A period also takes project, branch, commit, cwd, host, user, agent, limit and offset.',
     );
   }
+  if (filters.format !== undefined && !READ_FORMATS.includes(filters.format)) {
+    throw new InputError(`not a format: ${filters.format}. Use ${READ_FORMATS.join(' or ')}`);
+  }
   const args = ['read', ...which.map((item) => plain('which', item))];
+  if (filters.format === 'compact') args.push('--compact');
+  // Whole entries only, so that the cap never cuts one in the middle.
+  args.push('--max-chars', String(MAX_READ_CHARS));
   if (which.length !== 1 || !isPeriod(which[0]!)) return args;
   args.push(...scopeArgs(filters));
   if (filters.limit !== undefined) args.push('--limit', String(Math.max(Math.trunc(filters.limit), 1)));
@@ -373,6 +418,8 @@ export function queryOf(input: InputOf<typeof LIST_TOOL> & InputOf<typeof READ_T
     agent: text(input.agent),
     limit: number(input.limit),
     offset: number(input.offset),
+    // Checked against the formats where the arguments are made.
+    format: input.format === undefined || input.format === null ? undefined : (String(input.format) as ReadFormat),
     /** Checked against the fields where the arguments are made. */
     by: input.by === undefined || input.by === null ? undefined : (String(input.by) as ByField),
   };
@@ -410,32 +457,20 @@ export async function listAnswer(input: { query: Query; run: RunCli }): Promise<
 /**
  * The answer of the read tool. Exit 1 is an answer, not a failure: nothing
  * matches, or an id prefix matches several entries, whose ids the model needs
- * to read the one it means. Cut text would lose the last entries without a
- * word, so a period too long for one result gives the summaries of the same
- * page instead.
+ * to read the one it means. The CLI gives only whole entries that fit, and a
+ * note names the offset or the ids of the rest. A cut period also gets the
+ * counts of the older entries, as a cut list does.
  */
 export async function readAnswer(input: {
   which: ReadonlyArray<string>;
-  filters: Filters;
+  filters: ReadQuery;
   run: RunCli;
 }): Promise<string> {
   const { which, filters, run } = input;
   const ran = await run(readArgs(which, filters));
   if (ran.exitCode === 1) return capped(ran.stderr.trim() || 'No entries match.');
   if (ran.exitCode !== 0) throw new CliError(failureOf(ran));
-  const text = withNote(ran.stdout, ran.stderr);
-  const period = which.length === 1 && isPeriod(which[0]!) ? which[0]!.trim() : undefined;
-  if (!period || text.length <= MAX_OUTPUT) return capped(text);
-  const { project, branch, commit, cwd, host, user, agent, limit, offset } = filters;
-  const scope = { date: period, project, branch, commit, cwd, host, user, agent };
-  const listed = await run(listArgs({ ...scope, limit: limit ?? MAX_LIMIT, offset }));
-  if (listed.exitCode !== 0) return capped(text);
-  const cut = fitList(listed.stdout, listed.stderr, offsetOf(filters)) ?? withNote(listed.stdout, listed.stderr);
-  const counted = isCut(cut) ? await run(listArgs({ ...scope, by: 'date' })) : undefined;
-  const summaries = counted?.exitCode === 0 ? withOlder(cut, counted.stdout) : cut;
-  return capped(
-    `The entries of ${period} are ${text.length} characters, more than one result holds. Their summaries follow; read the ones you need by id.\n${summaries}`,
-  );
+  return capped(await withOlderEntries({ which, filters, text: withNote(ran.stdout, ran.stderr), run }));
 }
 
 /** The schemas of the filters, as the tools give them to the model. */
@@ -527,7 +562,7 @@ export const LIST_TOOL = {
 /** The read tool, without its name. */
 export const READ_TOOL = {
   description:
-    'Returns journal entries in full, frontmatter and body, separated by a blank line: the latest entry, entries by id, or every entry of a period, oldest first. A period too long for one result gives the summaries of its entries instead, to read by id.',
+    'Returns journal entries, separated by a blank line: the latest entry, entries by id, or every entry of a period, oldest first. Each entry is in full, frontmatter and body, or in the compact format: its list line (id, project and summary, separated by tabs) and then its body. One result holds only whole entries: for a period it keeps the newest and a last line names the offset of the older ones, and for ids a last line names the ids that did not fit.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -556,6 +591,12 @@ export const READ_TOOL = {
         minimum: 0,
         description: 'For a period: skip this many of the most recent entries first, for the next page.',
       },
+      format: {
+        type: 'string',
+        enum: READ_FORMATS,
+        description:
+          'full (the default) gives each entry with all of its frontmatter. compact gives its list line and its body, without the directory, host, user, agent, commit and session.',
+      },
     },
     required: ['which'],
   },
@@ -575,11 +616,12 @@ export const WRITE_TOOL = {
       summary: {
         type: 'string',
         description:
-          'One line, at most 200 characters, without double quotes: what happened and what it means, never a topic tag.',
+          'One line, at most 200 characters unless the user set another limit, without double quotes: what happened and what it means, never a topic tag.',
       },
       body: {
         type: 'string',
-        description: 'Markdown: what was decided, what was rejected and why, what is still open.',
+        description:
+          'Markdown, at most 4000 characters unless the user set another limit: what was decided, what was rejected and why, what is still open.',
       },
     },
     required: ['summary', 'body'],
@@ -710,7 +752,8 @@ export const RECAP_WRITE_TOOL = {
       project: RECAP_PROJECT,
       summary: {
         type: 'string',
-        description: 'One line, at most 200 characters, without double quotes or tabs: the main result of the period.',
+        description:
+          'One line, at most 200 characters unless the user set another limit, without double quotes or tabs: the main result of the period.',
       },
       body: {
         type: 'string',

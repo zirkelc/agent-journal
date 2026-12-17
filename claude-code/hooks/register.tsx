@@ -11,10 +11,7 @@ import {
   fitList,
   InputError,
   isCut,
-  isPeriod,
   listArgs,
-  MAX_LIMIT,
-  MAX_OUTPUT,
   offsetOf,
   queryOf,
   readArgs,
@@ -25,6 +22,7 @@ import {
   stringsOf,
   withNote,
   withOlder,
+  withOlderEntries,
   writeArgs,
   writtenIdOf,
 } from './cli.js';
@@ -442,7 +440,12 @@ export const register: Register = (on) => {
      */
     const agentId = e.agentId;
     if (IS_ASK_ON && agentId) {
-      const found = ran.exitCode !== 0 ? [] : isRead ? entryOfText(ran.stdout) : entriesOf(ran.stdout);
+      const found =
+        ran.exitCode !== 0
+          ? []
+          : isRead && query.format !== 'compact'
+            ? entryOfText(ran.stdout)
+            : entriesOf(ran.stdout);
       const parsed = { ...input, which, terms: query.terms };
       await update($, chatAtom, (chat) => {
         const seen = chat.flatMap((turn) => turn.seen);
@@ -460,40 +463,11 @@ export const register: Register = (on) => {
       const counted = await runCli(host, listArgs({ ...query, limit: undefined, offset: undefined, by: 'date' }));
       return { result: capped(counted.exitCode === 0 ? withOlder(text, counted.stdout) : text) };
     }
+    // The CLI gives only whole entries that fit, and a note names the offset or the ids of the rest.
     const text = withNote(ran.stdout, ran.stderr);
-    const period = which.length === 1 && isPeriod(which[0]!) ? which[0]! : undefined;
-    if (!period || text.length <= MAX_OUTPUT) return { result: capped(text) };
-    /** Cut text would lose the last entries without a word, so a long period gives the summaries of the same page instead. */
-    const { project, branch, commit, cwd, host: machine, user, agent, limit, offset } = query;
-    const listed = await runCli(
-      host,
-      listArgs({
-        date: period,
-        project,
-        branch,
-        commit,
-        cwd,
-        host: machine,
-        user,
-        agent,
-        limit: limit ?? MAX_LIMIT,
-        offset,
-      }),
-    );
-    if (listed.exitCode !== 0) return { result: capped(text) };
-    const cut = fitList(listed.stdout, listed.stderr, offsetOf(query)) ?? withNote(listed.stdout, listed.stderr);
-    /** The same period counted by day, for the note on what the cap left out, as a list gives it. */
-    const counted = isCut(cut)
-      ? await runCli(
-          host,
-          listArgs({ date: period, project, branch, commit, cwd, host: machine, user, agent, by: 'date' }),
-        )
-      : undefined;
-    const summaries = counted?.exitCode === 0 ? withOlder(cut, counted.stdout) : cut;
+    const cliHost = host;
     return {
-      result: capped(
-        `The entries of ${period} are ${text.length} characters, more than one result holds. Their summaries follow; read the ones you need by id.\n${summaries}`,
-      ),
+      result: capped(await withOlderEntries({ which, filters: query, text, run: (argv) => runCli(cliHost, argv) })),
     };
   });
 
@@ -539,7 +513,9 @@ export const register: Register = (on) => {
     const text = textOfOutput(props.output);
     if (text === undefined) return next(e);
     const { Box, Text } = await $.ui.resolve(e);
-    const lines = shortResult(text).replace(/\n+$/, '').split('\n');
+    const lines = shortResult(text, undefined, { isRead: props.tool === TOOL_NAMES.READ })
+      .replace(/\n+$/, '')
+      .split('\n');
     // The mark and the indent of the engine's own result block, which a tree of the hook's own does not get.
     return (
       <Box flexDirection="row">

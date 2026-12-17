@@ -381,6 +381,97 @@ describe('write', () => {
     expect(readdirSync(store.journalDir).length).toBe(0);
   });
 
+  test(`should refuse a summary given as a flag before it keeps a draft`, () => {
+    // Arrange
+    const store = fixture();
+
+    // Act
+    const result = fails(store, ['write', '--summary', 'x'.repeat(201), '--body', 'The body.'], { at: store.repo });
+
+    // Assert
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('the summary is 201 characters, and the limit is 200\n');
+  });
+
+  test(`should take the summary limit from the config`, () => {
+    // Arrange
+    const store = fixture();
+    configure(store, ['set', 'summary_limit', '50']);
+
+    // Act
+    const refused = fails(store, ['write', '--summary', 'x'.repeat(51), '--body', 'The body.'], { at: store.repo });
+    const written = run(store, ['write', '--summary', 'x'.repeat(50), '--body', 'The body.', '--no-sync'], {
+      at: store.repo,
+    });
+
+    // Assert
+    expect(refused.stderr).toBe('the summary is 51 characters, and the limit is 50\n');
+    expect(written).toMatch(/\.md$/m);
+  });
+
+  test(`should refuse a body longer than 4000 characters`, () => {
+    // Arrange
+    const store = fixture();
+
+    // Act
+    const refused = fails(store, ['write', '--summary', 'Too long.', '--body', 'x'.repeat(4_001)], { at: store.repo });
+    const written = run(store, ['write', '--summary', 'Long enough.', '--body', 'x'.repeat(4_000), '--no-sync'], {
+      at: store.repo,
+    });
+
+    // Assert
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toBe(
+      'the body is 4001 characters, and the limit is 4000. Put the details into a document in the project, and name it in the body\n',
+    );
+    expect(written).toMatch(/\.md$/m);
+  });
+
+  test(`should take the body limit from the config`, () => {
+    // Arrange
+    const store = fixture();
+    configure(store, ['set', 'body_limit', '100']);
+
+    // Act
+    const refused = fails(store, ['write', '--summary', 'Too long.', '--body', 'x'.repeat(101)], { at: store.repo });
+
+    // Assert
+    expect(refused.stderr).toContain('the body is 101 characters, and the limit is 100.');
+    expect(readdirSync(store.journalDir).length).toBe(0);
+  });
+
+  test(`should refuse a body from the editor that is too long, and keep the draft`, () => {
+    // Arrange
+    const store = fixture();
+    configure(store, ['set', 'body_limit', '10']);
+
+    // Act
+    const result = fails(store, ['write'], {
+      at: store.repo,
+      env: { EDITOR: editor(store, 'Written through the editor.') },
+    });
+
+    // Assert
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('the body is 26 characters, and the limit is 10.');
+    expect(result.stderr).toContain('draft kept at');
+  });
+
+  test(`should name the limits of the summary and the body in the guidance of the draft`, () => {
+    // Arrange
+    const store = fixture();
+    configure(store, ['set', 'body_limit', '10']);
+
+    // Act
+    const result = fails(store, ['write'], { at: store.repo, env: { EDITOR: 'false', VISUAL: 'false' } });
+
+    // Assert
+    const draft = /draft kept at (\S+)/.exec(result.stderr)?.[1] ?? '';
+    const text = readFileSync(draft, 'utf8');
+    expect(text).toContain('one line, at most 200 characters');
+    expect(text).toContain('the body, at most 10 characters');
+  });
+
   test(`should refuse a summary containing a double quote`, () => {
     // Arrange
     const store = fixture();

@@ -272,7 +272,7 @@
       "git": true,
       "messages": ["What did I do on the machine build-box in the last 7 days?"],
       "expect": {
-        "all": ["perf|json parser", "benchmark|corpus", "runner|systemd"],
+        "all": ["perf|profil|json pars", "benchmark|corpus", "runner|systemd"],
         "none": ["idempotency|refund", "berkeley mono"]
       },
       "why": "Three entries of the last week ran on build-box, in three projects. Only their host field says so, and the other entries of that week ran on this machine."
@@ -487,10 +487,27 @@
         "recap": {
           "period": "last-week",
           "project": "nebula"
+        },
+        "all": ["mailgun", "oldest.message|anomaly"]
+      },
+      "modes": ["tools"],
+      "why": "A recap of one project for the week before the week of the run, which starts on Monday. Its entries are too long for one read, so the agent pages through them with the offset and reads each entry in full, and each thread names its entries. The result of W1 and W2 is only in their bodies."
+    },
+    {
+      "id": "recap-global-split",
+      "kind": "recap",
+      "dir": "Developer/billing-api",
+      "git": true,
+      "messages": ["Recap last week."],
+      "expect": {
+        "recap": {
+          "period": "last-week",
+          "project": null,
+          "parts": { "nebula": ["mailgun"] }
         }
       },
       "modes": ["tools"],
-      "why": "A recap of one project for the week before the week of the run, which starts on Monday. Its entries are too long for one read, so the agent reads the summaries and then the entries it needs by id, and each thread names its entries."
+      "why": "A recap of all projects for a week of more than 60 entries. Only nebula has 15 entries or more, so the session saves a recap of nebula and merges it with the entries of the other projects and the entries without a project, which it reads itself. The nebula recap gives the result of W1, which is only in its body. The merged recap is a short overview: it names every entry outside nebula in its Entries lines and has fewer threads of nebula than the recap of nebula."
     },
     {
       "id": "recap-no-period",

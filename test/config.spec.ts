@@ -133,6 +133,38 @@ describe('writing', () => {
     expect(result.journal_dir).toBe(join(store.home, 'two'));
   });
 
+  test.each([['summary_limit'], ['body_limit']])(
+    `should refuse a %s that is not a whole number above 0, or that has more than 9 digits`,
+    (key) => {
+      // Arrange
+      const store = fixture();
+
+      // Act
+      const words = fails(store, ['config', 'set', key, 'lots']);
+      const zero = fails(store, ['config', 'set', key, '0']);
+      const huge = fails(store, ['config', 'set', key, '1234567890']);
+
+      // Assert
+      expect(words.stderr).toBe(`lots: ${key} takes a whole number above 0\n`);
+      expect(zero.stderr).toBe(`0: ${key} takes a whole number above 0\n`);
+      expect(huge.stderr).toBe(`1234567890: ${key} takes a whole number above 0\n`);
+    },
+  );
+
+  test(`should show the limits of the summary and the body, the defaults when unset`, () => {
+    // Arrange
+    const store = fixture();
+    const before = settings(store);
+    configure(store, ['set', 'body_limit', '2500']);
+
+    // Act
+    const after = settings(store);
+
+    // Assert
+    expect([before.summary_limit, before.body_limit]).toEqual(['200', '4000']);
+    expect([after.summary_limit, after.body_limit]).toEqual(['200', '2500']);
+  });
+
   test(`should refuse a key that is not a setting`, () => {
     // Arrange
     const store = fixture();

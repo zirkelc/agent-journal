@@ -160,6 +160,146 @@ describe('the eval grader of a recap', () => {
     ]);
   });
 
+  describe('in parts', () => {
+    const SPLIT_CASE: Case = {
+      ...RECAP_CASE,
+      expect: { recap: { period: 'yesterday', project: null, parts: { nebula: ['work 1'] } } },
+    };
+    const start = new Date(2026, 10, 25, 10);
+    const placed = [
+      placedAt({ id: '2026-11-24T090000Z', date: new Date(2026, 10, 24, 10), project: 'nebula' }),
+      placedAt({ id: '2026-11-24T100000Z', date: new Date(2026, 10, 24, 11), project: 'nebula' }),
+      placedAt({ id: '2026-11-24T110000Z', date: new Date(2026, 10, 24, 12), project: 'homelab' }),
+      placedAt({ id: '2026-11-24T120000Z', date: new Date(2026, 10, 24, 13) }),
+    ];
+    /** A recap of 2026-11-24 with these threads, each a project (or null for none) and its entry ids. */
+    const recapOf = (threads: Array<[string | null, Array<string>]>): string =>
+      [
+        '---',
+        'period: "2026-11-24"',
+        `count: ${new Set(threads.flatMap(([, ids]) => ids)).size}`,
+        '---',
+        '',
+        ...threads.flatMap(([project, ids], index) => [
+          `### ${project === null ? '' : `${project}: `}Work ${index} (done)`,
+          '',
+          `Entries: ${ids.join(', ')}`,
+          '',
+        ]),
+      ].join('\n');
+    const PART = recapOf([
+      ['nebula', ['2026-11-24T090000Z']],
+      ['nebula', ['2026-11-24T100000Z']],
+    ]);
+
+    test(`should pass a global recap with the recap of each part, and fewer threads of a part than its recap has`, () => {
+      // Arrange
+      const global = recapOf([
+        ['nebula', ['2026-11-24T090000Z', '2026-11-24T100000Z']],
+        ['homelab', ['2026-11-24T110000Z']],
+        [null, ['2026-11-24T120000Z']],
+      ]);
+
+      // Act
+      const result = grade(
+        SPLIT_CASE,
+        {
+          ...sessionOf('Saved.'),
+          start,
+          recaps: [
+            { path: '2026-11-24.md', text: global },
+            { path: 'projects/nebula/2026-11-24.md', text: PART },
+          ],
+        },
+        placed,
+      );
+
+      // Assert
+      expect(result.checks.filter((check) => !check.isPassed)).toEqual([]);
+    });
+
+    test(`should fail a global recap without the recap of a part`, () => {
+      // Arrange
+      const global = recapOf([
+        ['nebula', ['2026-11-24T090000Z', '2026-11-24T100000Z']],
+        ['homelab', ['2026-11-24T110000Z']],
+        [null, ['2026-11-24T120000Z']],
+      ]);
+
+      // Act
+      const result = grade(
+        SPLIT_CASE,
+        { ...sessionOf('Saved.'), start, recaps: [{ path: '2026-11-24.md', text: global }] },
+        placed,
+      );
+
+      // Assert
+      expect(result.checks.filter((check) => !check.isPassed).map((check) => check.name)).toEqual([
+        'saves 2 recaps',
+        'saves the recap of the part recaps/projects/nebula/2026-11-24.md',
+      ]);
+    });
+
+    test(`should fail a global recap that copies the threads of a part`, () => {
+      // Arrange
+      const global = recapOf([
+        ['nebula', ['2026-11-24T090000Z']],
+        ['nebula', ['2026-11-24T100000Z']],
+        ['homelab', ['2026-11-24T110000Z']],
+        [null, ['2026-11-24T120000Z']],
+      ]);
+
+      // Act
+      const result = grade(
+        SPLIT_CASE,
+        {
+          ...sessionOf('Saved.'),
+          start,
+          recaps: [
+            { path: '2026-11-24.md', text: global },
+            { path: 'projects/nebula/2026-11-24.md', text: PART },
+          ],
+        },
+        placed,
+      );
+
+      // Assert
+      expect(result.checks.filter((check) => !check.isPassed).map((check) => [check.name, check.detail])).toEqual([
+        ['the merged recap has fewer threads of nebula than the recap of the part', '2 of 2'],
+      ]);
+    });
+
+    test(`should fail a global recap that leaves out an entry outside the parts, and a part without the facts it must give`, () => {
+      // Arrange
+      const global = recapOf([
+        ['nebula', ['2026-11-24T090000Z', '2026-11-24T100000Z']],
+        ['homelab', ['2026-11-24T110000Z']],
+      ]).replace('count: 3', 'count: 4');
+      const part = recapOf([['nebula', ['2026-11-24T090000Z', '2026-11-24T100000Z']]]);
+
+      // Act
+      const result = grade(
+        SPLIT_CASE,
+        {
+          ...sessionOf('Saved.'),
+          start,
+          recaps: [
+            { path: '2026-11-24.md', text: global },
+            { path: 'projects/nebula/2026-11-24.md', text: part },
+          ],
+        },
+        placed,
+      );
+
+      // Assert
+      expect(result.checks.filter((check) => !check.isPassed).map((check) => [check.name, check.detail])).toEqual([
+        ['the part nebula says work 1', undefined],
+        ['the Entries lines name at least 90% of the entries of the period', '3 of 4'],
+        ['the Entries lines name every entry outside the parts', '2026-11-24T120000Z'],
+      ]);
+    });
+  });
+
   test(`should pass a session that asks for the period of a recap that names none, and saves nothing`, () => {
     // Arrange
     const asking: Case = { ...RECAP_CASE, expect: { all: ['\\b(which|what)\\b.{0,40}\\bperiod\\b'] } };

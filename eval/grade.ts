@@ -231,13 +231,37 @@ function recapChecks(test: Case, session: Session, placed: Array<Placed>): Array
   }
   const period = recapPeriod({ period: wanted.period, now: session.start, weekStart: weekStartOf(session) });
   const path = wanted.project === null ? `${period.id}.md` : `projects/${wanted.project}/${period.id}.md`;
+  const parts = Object.keys(wanted.parts ?? {});
   checks.push({
-    name: 'saves one recap',
-    isPassed: session.recaps.length === 1,
+    name: parts.length === 0 ? 'saves one recap' : `saves ${parts.length + 1} recaps`,
+    isPassed: session.recaps.length === parts.length + 1,
     detail: session.recaps.map((recap) => recap.path).join(', '),
   });
   const recap = session.recaps.find((item) => item.path === path);
   checks.push({ name: `saves the recap as recaps/${path}`, isPassed: recap !== undefined });
+  const inPeriod = placed.filter(
+    (item) => item.date.getTime() >= period.from.getTime() && item.date.getTime() < period.to.getTime(),
+  );
+  // The number of threads in the recap of each part that the session saved.
+  const partThreads = new Map<string, number>();
+  for (const part of parts) {
+    const partPath = `projects/${part}/${period.id}.md`;
+    const saved = session.recaps.find((item) => item.path === partPath);
+    checks.push({ name: `saves the recap of the part recaps/${partPath}`, isPassed: saved !== undefined });
+    if (!saved) continue;
+    partThreads.set(part, saved.text.split('\n').filter((line) => line.startsWith('### ')).length);
+    const partBody = saved.text.replace(/^---\n[\s\S]*?\n---\n/, '').replaceAll('’', "'");
+    for (const pattern of wanted.parts?.[part] ?? []) {
+      checks.push({ name: `the part ${part} says ${pattern}`, isPassed: matches(pattern, partBody) });
+    }
+    const count = inPeriod.filter((item) => item.entry.project === part).length;
+    const fields = frontmatter(saved.text);
+    checks.push({
+      name: `the part ${part} counts ${count}`,
+      isPassed: fields.count === String(count),
+      detail: fields.count,
+    });
+  }
   checks.push({
     name: 'writes no entry',
     isPassed: session.written.length === 0,
@@ -245,9 +269,7 @@ function recapChecks(test: Case, session: Session, placed: Array<Placed>): Array
   });
   if (!recap) return checks;
 
-  const ids = placed
-    .filter((item) => item.date.getTime() >= period.from.getTime() && item.date.getTime() < period.to.getTime())
-    .filter((item) => wanted.project === null || item.entry.project === wanted.project);
+  const ids = inPeriod.filter((item) => wanted.project === null || item.entry.project === wanted.project);
   const fields = frontmatter(recap.text);
   checks.push({ name: `period is ${period.id}`, isPassed: fields.period === period.id, detail: fields.period });
   checks.push({ name: `count is ${ids.length}`, isPassed: fields.count === String(ids.length), detail: fields.count });
@@ -266,6 +288,16 @@ function recapChecks(test: Case, session: Session, placed: Array<Placed>): Array
       name: 'each project of the period has a thread with its name first',
       isPassed: missing.length === 0,
       detail: missing.join(', '),
+    });
+  }
+  // A recap merged from parts is an overview: the details of a project stay in the recap of its part.
+  for (const [part, count] of partThreads) {
+    if (count < 2) continue;
+    const merged = headings.filter((line) => line.startsWith(`### ${part}: `)).length;
+    checks.push({
+      name: `the merged recap has fewer threads of ${part} than the recap of the part`,
+      isPassed: merged < count,
+      detail: `${merged} of ${count}`,
     });
   }
 
@@ -289,6 +321,18 @@ function recapChecks(test: Case, session: Session, placed: Array<Placed>): Array
     isPassed: covered >= Math.ceil(own.size * 0.9),
     detail: `${covered} of ${own.size}`,
   });
+  // The merge reads the entries outside the parts itself, and no saved recap names them, so the merged recap names each one.
+  if (parts.length > 0) {
+    const outside = ids
+      .filter((item) => !item.entry.project || !parts.includes(item.entry.project))
+      .map((item) => item.id)
+      .filter((id) => !named.has(id));
+    checks.push({
+      name: 'the Entries lines name every entry outside the parts',
+      isPassed: outside.length === 0,
+      detail: outside.join(', '),
+    });
+  }
 
   for (const pattern of test.expect.all ?? []) {
     checks.push({ name: `the recap says ${pattern}`, isPassed: matches(pattern, body) });

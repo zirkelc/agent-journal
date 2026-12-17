@@ -67,7 +67,7 @@ default_journal_dir=$HOME/agent-journal
 help_text() {
   cat <<'EOF'
 usage: agent-journal list   [TERM...] [--fixed] [--by FIELD] [filters]
-       agent-journal read   latest | ID... | PERIOD [filters]
+       agent-journal read   latest | ID... | PERIOD [filters] [--compact] [--max-chars N]
        agent-journal write  [--summary S] [--body B] [--project P] [--cwd DIR] [--agent A]
                             [--session-id ID] [--no-sync]
        agent-journal recap  list [PERIOD] | read PERIOD | write PERIOD --summary S
@@ -109,6 +109,11 @@ read takes one id or several, each whole or a prefix that matches one entry,
 and prints them in full in that order. A prefix that matches several lists
 them. With a period instead, it prints every entry of the period, oldest
 first, with the filters, and all of them unless --limit is given.
+--compact prints each entry as its list line (id, project and summary,
+separated by tabs) and then its body. --max-chars N prints only the whole
+entries that fit in N characters: for a period the newest ones and at least
+one, with the offset of the older ones on stderr, and for ids the first ones,
+with the ids that did not fit on stderr.
 
 recap keeps the recaps of periods: one file for all projects and one for each
 project, written by a model from the entries of the period. PERIOD is a day,
@@ -163,6 +168,10 @@ settings: journal_dir    where journal entries are written
                          login name; set it to '' to record none
           timezone       the zone whose days the filters and periods take,
                          such as Europe/Berlin, by default the system's
+          summary_limit  the longest summary write takes, in characters, by
+                         default 200
+          body_limit     the longest body write takes, in characters, by
+                         default 4000
 
 sync commits every file in the journal folder, takes in what the remote
 branch has, and pushes the branch. It runs on its own after write and after
@@ -214,6 +223,11 @@ default_ifs=" $tab$newline"
 cfg_journal_dir=
 cfg_sync=
 cfg_timezone=
+# The longest summary and body that `write` takes, in characters. A summary is
+# one line of a list, and a body that grows past a page belongs in a document
+# of the project, which the entry names.
+cfg_summary_limit=
+cfg_body_limit=
 # The machine and the account an entry records. An absent key takes the name
 # from the system. An empty key keeps the field out of every entry. So each key
 # needs a flag that says it was set.
@@ -228,6 +242,8 @@ read_config() {
   cfg_journal_dir=
   cfg_sync=
   cfg_timezone=
+  cfg_summary_limit=
+  cfg_body_limit=
   cfg_host=
   cfg_host_set=0
   cfg_user=
@@ -252,6 +268,8 @@ read_config() {
       journal_dir) cfg_journal_dir=$value ;;
       sync) cfg_sync=$value ;;
       timezone) cfg_timezone=$value ;;
+      summary_limit) cfg_summary_limit=$value ;;
+      body_limit) cfg_body_limit=$value ;;
       host) cfg_host=$value; cfg_host_set=1 ;;
       user) cfg_user=$value; cfg_user_set=1 ;;
     esac
@@ -311,6 +329,8 @@ write_config() {
 #   host           the machine name each entry records. `host=` records none
 #   user           the account name each entry records. `user=` records none
 #   timezone       the zone whose days the filters take, such as Europe/Berlin
+#   summary_limit  the longest summary that write takes, 200 characters by default
+#   body_limit     the longest body that write takes, 4000 characters by default
 #
 # A key that is absent follows the default. A key that is set stays as it is,
 # even when it names the default.
@@ -640,6 +660,27 @@ timezone_name() {
   [ -z "$timezone" ] || return 0
   [ -r /etc/timezone ] && IFS= read -r timezone </etc/timezone
   return 0
+}
+
+# The characters of a text, not its bytes: dash and the C locale count
+# `${#text}` in bytes, so an arrow or an umlaut would count three or two. Every
+# UTF-8 character has exactly one byte that is not a continuation byte (0x80 to
+# 0xBF).
+char_count() {
+  printf '%s' "$1" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' '
+}
+
+# The refusal of a body over the limit, with where the rest of it belongs.
+body_too_long() {
+  printf 'the body is %s characters, and the limit is %s. Put the details into a document in the project, and name it in the body\n' "$1" "$body_limit"
+}
+
+# Whether a value is a whole number above 0, as a limit takes it. More than 9
+# digits is past what the shell compares as a number.
+is_count() {
+  case $1 in
+    '' | *[!0-9]* | 0* | ??????????*) return 1 ;;
+  esac
 }
 
 # Whether a name is a time zone this system has, such as `Europe/Berlin`: a
@@ -997,6 +1038,8 @@ tools=
 no_sync=0
 no_pull=0
 keep_empty=0
+compact=0
+max_chars=0
 
 arg1=
 arg2=
@@ -1050,6 +1093,13 @@ while [ $# -gt 0 ]; do
     # of the matches.
     --by) [ $# -ge 2 ] || usage; by=$2; by_set=1; shift 2 ;;
     --by=*) by=${1#--by=}; by_set=1; shift ;;
+    # For `read`: each entry as its line of `list` and its body, without the
+    # rest of the frontmatter.
+    --compact) compact=1; shift ;;
+    # For `read`: whole entries up to this many characters, so that a caller
+    # with a size limit never gets an entry cut in the middle.
+    --max-chars) [ $# -ge 2 ] || usage; max_chars=$2; shift 2 ;;
+    --max-chars=*) max_chars=${1#--max-chars=}; shift ;;
     --dry-run) dry_run=1; shift ;;
     # For `context`: the text for a reader of the journal instead of the rules
     # for writing it.
@@ -1093,6 +1143,9 @@ esac
 case $offset in
   '' | *[!0-9]*) printf '%s: --offset takes a number\n' "$offset" >&2; exit 2 ;;
 esac
+case $max_chars in
+  '' | *[!0-9]*) printf '%s: --max-chars takes a number\n' "$max_chars" >&2; exit 2 ;;
+esac
 
 [ -n "$cwd" ] || cwd=$(pwd)
 # Entries record this path, and one that reads `.` records nothing at all. An
@@ -1135,6 +1188,21 @@ if [ -n "$cfg_timezone" ]; then
   fi
 fi
 
+# A value in the file that is not a count above 0 would refuse every entry or
+# none, so the default holds then, and the warning says why.
+limit_setting() {
+  if [ -z "$2" ]; then
+    printf '%s' "$3"
+  elif is_count "$2"; then
+    printf '%s' "$2"
+  else
+    printf '%s=%s in %s is not a whole number above 0, so the default %s is used\n' "$1" "$2" "$config_file" "$3" >&2
+    printf '%s' "$3"
+  fi
+}
+summary_limit=$(limit_setting summary_limit "$cfg_summary_limit" 200)
+body_limit=$(limit_setting body_limit "$cfg_body_limit" 4000)
+
 # ---------------------------------------------------------------- config
 
 if [ "$cmd" = config ]; then
@@ -1153,6 +1221,8 @@ if [ "$cmd" = config ]; then
     printf 'user=%s\n' "$user"
     timezone_name
     printf 'timezone=%s\n' "$timezone"
+    printf 'summary_limit=%s\n' "$summary_limit"
+    printf 'body_limit=%s\n' "$body_limit"
     exit 0
   fi
 
@@ -1187,6 +1257,12 @@ if [ "$cmd" = config ]; then
       # every day by the zone's offset. So only a zone the system has counts.
       [ "$action" = unset ] || is_zone "$set_value" || {
         printf '%s: not a time zone of this system, such as Europe/Berlin\n' "$set_value" >&2
+        exit 2
+      }
+      ;;
+    summary_limit | body_limit)
+      [ "$action" = unset ] || is_count "$set_value" || {
+        printf '%s: %s takes a whole number above 0\n' "$set_value" "$set_key" >&2
         exit 2
       }
       ;;
@@ -2534,6 +2610,10 @@ EOF
     printf '%s\n' '--fixed works with list' >&2
     exit 2
   fi
+  if [ "$cmd" = list ] && { [ "$compact" = 1 ] || [ "$max_chars" != 0 ]; }; then
+    printf '%s\n' '--compact and --max-chars work with read' >&2
+    exit 2
+  fi
   if [ "$cmd" = list ] && [ -z "$terms" ] && [ "$fixed" = 1 ]; then
     printf '%s\n' '--fixed needs a term to look for' >&2
     exit 2
@@ -2649,24 +2729,103 @@ is_entry() {
 # each left out and one blank line between two, so several read as one text. A
 # file that cannot be read, which a sync can remove after it was found, is
 # named and makes the status 1, so a caller never takes a part for the whole.
-show_files() {
-  awk '
-    $0 == "" { next }
-    {
-      if (shown++) print ""
-      blanks = 0
-      while ((got = (getline line < $0)) > 0) {
-        if (line == "" || line == "\r") { blanks++; continue }
-        for (; blanks > 0; blanks--) print ""
-        print line
+# The entries whose paths come on stdin, one blank line between two. In full,
+# each file as it is, without its trailing blank lines. With `--compact`, each
+# entry as its line of `list` (the id, the project and the summary, one tab
+# between) and then its body, since the rest of the frontmatter says nothing
+# about the work. With `--max-chars`, only whole entries that fit, and a note
+# on stderr says what is left: for a period (`period` as the first argument),
+# the newest entries are kept and the note names the offset of the older ones,
+# as a limit does; for ids, the entries are kept in the order given and the
+# note names the ids that are left. The first entry is printed even when it
+# alone is longer, so a call always gets on.
+show_entries() {
+  awk -v mode="$1" -v compact="$compact" -v max="$max_chars" -v offset="$offset" -v cut="${cut:-0}" "$unquote_awk"'
+    function read_entry(file,   got, line, first, fm, proj, summary, head, body, blanks, text, stem) {
+      first = 1; fm = 0; proj = ""; summary = ""; body = ""; blanks = 0; text = ""
+      while ((got = (getline line < file)) > 0) {
+        if (compact && substr(line, length(line)) == "\r") line = substr(line, 1, length(line) - 1)
+        if (compact && first) {
+          first = 0
+          if (line == "---") { fm = 1; continue }
+        }
+        first = 0
+        if (compact && fm == 1) {
+          if (line == "---") { fm = 2; continue }
+          if (substr(line, 1, 8) == "project:") proj = unquote(line, 9)
+          else if (substr(line, 1, 8) == "summary:") summary = unquote(line, 9)
+          continue
+        }
+        if (line == "" || line == "\r") {
+          # Blank lines before the body of a compact entry are the gap after
+          # the frontmatter, not part of the body.
+          if (!compact || body != "") blanks++
+          continue
+        }
+        for (; blanks > 0; blanks--) body = body "\n"
+        body = body line "\n"
       }
       if (got < 0) {
-        printf "cannot read %s\n", $0 > "/dev/stderr"
+        printf "cannot read %s\n", file > "/dev/stderr"
         failed = 1
       }
-      close($0)
+      close(file)
+      if (!compact) return body
+      stem = file
+      sub(/.*\//, "", stem)
+      sub(/\.md$/, "", stem)
+      gsub(/\t/, " ", proj)
+      gsub(/\t/, " ", summary)
+      return stem "\t" proj "\t" summary "\n" body
     }
-    END { exit failed }
+
+    $0 == "" { next }
+    {
+      n++
+      path[n] = $0
+      text[n] = read_entry($0)
+    }
+
+    END {
+      if (failed) exit 1
+      if (n == 0) exit
+      if (mode == "period") {
+        # The newest entries are the last ones, so the count is taken from the end.
+        k = 1
+        size = length(text[n])
+        while (k < n && (max == 0 || size + 1 + length(text[n - k]) <= max)) {
+          size += 1 + length(text[n - k])
+          k++
+        }
+        for (i = n - k + 1; i <= n; i++) {
+          if (i > n - k + 1) printf "\n"
+          printf "%s", text[i]
+        }
+        if (k < n || cut) {
+          fflush()
+          printf "matches %d to %d, counted from the newest; --offset %d for older ones\n", offset + 1, offset + k, offset + k > "/dev/stderr"
+        }
+        exit
+      }
+      size = 0
+      for (i = 1; i <= n; i++) {
+        if (i > 1 && max > 0 && size + 1 + length(text[i]) > max) break
+        if (i > 1) printf "\n"
+        printf "%s", text[i]
+        size += (i > 1) + length(text[i])
+      }
+      if (i <= n) {
+        left = ""
+        for (; i <= n; i++) {
+          stem = path[i]
+          sub(/.*\//, "", stem)
+          sub(/\.md$/, "", stem)
+          left = left (left == "" ? "" : " ") stem
+        }
+        fflush()
+        printf "not shown, as they do not fit in one answer: %s. Read them in another call\n", left > "/dev/stderr"
+      }
+    }
   '
 }
 
@@ -2737,15 +2896,9 @@ if [ "$cmd" = read ]; then
     elif [ "$status" != 0 ]; then
       exit "$status"
     fi
-    printf '%s\n' "$paths" | show_files || exit 1
-    # Said after the entries, as `list` says it after its lines, so in a
-    # terminal it is next to the prompt.
-    if [ "$cut" = 1 ]; then
-      shown=$(printf '%s\n' "$paths" | wc -l)
-      shown=$((shown + 0))
-      printf 'matches %d to %d, counted from the newest; --offset %d for older ones\n' \
-        $((offset + 1)) $((offset + shown)) $((offset + shown)) >&2
-    fi
+    # The note on what is left comes after the entries, as `list` says it
+    # after its lines, so in a terminal it is next to the prompt.
+    printf '%s\n' "$paths" | show_entries period || exit 1
     exit 0
   fi
 
@@ -2764,7 +2917,7 @@ if [ "$cmd" = read ]; then
 $terms
 EOF
   [ "$failed" = 0 ] || exit 1
-  printf '%s' "$paths" | show_files
+  printf '%s' "$paths" | show_entries ids
   exit
 fi
 
@@ -3361,9 +3514,9 @@ if [ "$cmd" = recap ]; then
       exit 2
       ;;
   esac
-  length=$(printf '%s' "$summary" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')
-  [ "$length" -le 200 ] || {
-    printf 'the summary is %s characters, and the limit is 200\n' "$length" >&2
+  length=$(char_count "$summary")
+  [ "$length" -le "$summary_limit" ] || {
+    printf 'the summary is %s characters, and the limit is %s\n' "$length" "$summary_limit" >&2
     exit 2
   }
   body=$opt_body
@@ -3582,6 +3735,22 @@ if [ "$cmd" = write ]; then
     esac
   done
 
+  # Given as flags or on a pipe, a summary or a body that is too long is
+  # refused before a draft is kept, since the caller is a program that sends it
+  # again, and a draft for each try would pile up.
+  if [ "$summary_set" = 1 ]; then
+    length=$(char_count "$summary")
+    [ "$length" -le "$summary_limit" ] || {
+      printf 'the summary is %s characters, and the limit is %s\n' "$length" "$summary_limit" >&2
+      exit 1
+    }
+    length=$(char_count "$body")
+    [ "$length" -le "$body_limit" ] || {
+      body_too_long "$length" >&2
+      exit 1
+    }
+  fi
+
   # In a directory of its own, so the name can end in `.md` for the editor while
   # the path stays unguessable. A shared /tmp is somebody else's to write in too.
   draft_dir=$(mktemp -d "${TMPDIR:-/tmp}/agent-journal-XXXXXX") || exit 1
@@ -3625,13 +3794,13 @@ if [ "$cmd" = write ]; then
 
     # The same idiom INSTRUCTIONS.md uses: guidance in a comment that the reader
     # strips, so the template is a valid entry and the note never survives it.
-    cat >> "$draft" <<'EOF'
+    cat >> "$draft" <<EOF
 <!--
-Fill in the summary between the quotes above: one line, at most 200 characters,
+Fill in the summary between the quotes above: one line, at most $summary_limit characters,
 what happened and what it means rather than a topic.
 
-Everything below is the body: what was decided, what was rejected and why, what
-is still open. This comment goes away when you save.
+Everything below is the body, at most $body_limit characters: what was decided,
+what was rejected and why, what is still open. This comment goes away when you save.
 -->
 
 EOF
@@ -3684,12 +3853,11 @@ EOF
   [ "$summary_set" = 0 ] || inner=$summary
 
   [ -n "$inner" ] || reject 'the summary is empty'
-  # Characters, not bytes: dash and the C locale count `${#inner}` in bytes, so
-  # an arrow or an umlaut would count three or two. Every UTF-8 character has
-  # exactly one byte that is not a continuation byte (0x80 to 0xBF).
-  length=$(printf '%s' "$inner" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')
-  [ "$length" -le 200 ] ||
-    reject "the summary is $length characters, and the limit is 200"
+  length=$(char_count "$inner")
+  [ "$length" -le "$summary_limit" ] ||
+    reject "the summary is $length characters, and the limit is $summary_limit"
+  length=$(char_count "$(awk 'fm >= 2 && (started || $0 != "") { started = 1; print } $0 == "---" { fm++ }' "$draft")")
+  [ "$length" -le "$body_limit" ] || reject "$(body_too_long "$length")"
 
   mv "$draft" "$entry" || exit 1
   # Empty now, and the entry is written whether or not it goes.

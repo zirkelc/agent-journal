@@ -573,7 +573,7 @@ describe('register', () => {
     ];
     expect(kept.queries().map((run) => run.argv.slice(1))).toEqual([
       ['list', '--since', '7d', ...flags, '--limit', '50'],
-      ['read', '2026-10-22', ...flags],
+      ['read', '2026-10-22', '--max-chars', '38000', ...flags],
     ]);
     expect(JSON.stringify(refused)).toContain('host must not start with');
   });
@@ -614,6 +614,7 @@ describe('register', () => {
       'agent',
       'limit',
       'offset',
+      'format',
     ]);
   });
 
@@ -654,8 +655,8 @@ describe('register', () => {
 
     // Assert
     expect(kept.queries().map((run) => run.argv.slice(1))).toEqual([
-      ['read', '2026-10-05T143000Z', '2026-10-06'],
-      ['read', '2026-10', '--project', '.', '--limit', '5', '--offset', '5'],
+      ['read', '2026-10-05T143000Z', '2026-10-06', '--max-chars', '38000'],
+      ['read', '2026-10', '--max-chars', '38000', '--project', '.', '--limit', '5', '--offset', '5'],
     ]);
     expect(JSON.stringify(result)).toContain('Body.');
   });
@@ -672,7 +673,7 @@ describe('register', () => {
     // Assert
     expect(JSON.stringify(missing)).toContain('which is missing');
     expect(kept.queries().map((run) => run.argv.slice(1))).toEqual([
-      ['read', '2026-10-05T143000Z', '2026-10-06T080000Z'],
+      ['read', '2026-10-05T143000Z', '2026-10-06T080000Z', '--max-chars', '38000'],
     ]);
   });
 
@@ -789,38 +790,21 @@ describe('register', () => {
 
     // Assert
     const reads = kept.queries().filter((run) => run.argv[1] === 'read');
-    expect(reads.map((run) => run.argv.slice(1))).toEqual([['read', '2026-10-10T090000Z']]);
+    expect(reads.map((run) => run.argv.slice(1))).toEqual([['read', '2026-10-10T090000Z', '--max-chars', '38000']]);
   });
 
-  test('a page of a period that is too long to read whole gives the summaries of that page', async ($, on) => {
+  test('a read of a long period answers with the whole entries of the page, how many older ones are left and how far back', async ($, on) => {
     // Arrange
-    const kept = world(on, { read: 'x'.repeat(50_000), list: line('2026-10-10T090000Z', 'demo', 'One.') });
-    await $.session.start(SESSION);
-
-    // Act
-    await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026-10-10'], limit: 10, offset: 10 } as never);
-
-    // Assert
-    const listed = kept.queries().filter((run) => run.argv[1] === 'list');
-    expect(listed.map((run) => run.argv.slice(1))).toEqual([
-      ['list', '--date', '2026-10-10', '--limit', '10', '--offset', '10'],
-    ]);
-  });
-
-  test('the summaries of a long period that the cap cuts say how many older entries are left, and how far back', async ($, on) => {
-    // Arrange
+    const page = `---\nsummary: "One."\n---\n\n${'x'.repeat(30_000)}`;
     const kept = world(on, {
-      read: 'x'.repeat(50_000),
-      list: (argv) =>
-        argv.includes('--by')
-          ? '50\t2026-09-01\n200\t2026-09-20\ntotal\t250'
-          : line('2026-09-20T090000Z', 'demo', 'One.'),
-      stderr: { list: 'matches 1 to 1, counted from the newest; --offset 1 for older ones\n' },
+      read: page,
+      list: '2\t2026-09-01\n1\t2026-09-20\ntotal\t3',
+      stderr: { read: 'matches 1 to 1, counted from the newest; --offset 1 for older ones\n' },
     });
     await $.session.start(SESSION);
 
     // Act
-    const result = await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026-09'], limit: 500 } as never);
+    const result = await $.tool.call({ tool: TOOL_NAMES.READ, which: ['2026-09'], project: 'demo' } as never);
 
     // Assert
     expect(
@@ -828,12 +812,9 @@ describe('register', () => {
         .queries()
         .filter((run) => run.argv[1] === 'list')
         .map((run) => run.argv.slice(1)),
-    ).toEqual([
-      ['list', '--date', '2026-09', '--limit', '200'],
-      ['list', '--date', '2026-09', '--by', 'date'],
-    ]);
-    expect((result as { result: string }).result.split('\n').at(-1)).toBe(
-      'matches 1 to 1 of 250, counted from the newest. 249 older matches, back to 2026-09-01, are not in this result: call again with offset 1 before you answer about them.',
+    ).toEqual([['list', '--date', '2026-09', '--project', 'demo', '--by', 'date']]);
+    expect((result as { result: string }).result).toBe(
+      `${page}\nmatches 1 to 1 of 3, counted from the newest. 2 older matches, back to 2026-09-01, are not in this result: call again with offset 1 before you answer about them.`,
     );
   });
 
@@ -883,7 +864,6 @@ describe('register', () => {
 
   /** The CLI refuses these too, but it keeps a draft folder for each one, and a model that retries makes many. */
   for (const [summary, reason] of [
-    ['x'.repeat(201), 'summary is 201 characters, and the limit is 200'],
     ['Said "done".', 'summary cannot contain a double quote or a newline'],
     ['Two\nlines.', 'summary cannot contain a double quote or a newline'],
   ] as const) {
@@ -979,7 +959,7 @@ describe('register', () => {
     expect(drawn).toContain('⇅ pushed to origin/main');
   });
 
-  test('a recap write from a subagent, as the forked recap skill makes it, saves the recap and syncs it', async ($, on) => {
+  test('a recap write from a subagent, as a recap sub-agent makes it, saves the recap and syncs it', async ($, on) => {
     // Arrange
     const kept = world(on, { isSyncOn: true, recap: `${JOURNAL_DIR}/recaps/2026-W32.md\n`, sync: 'pushed\n' });
     await $.session.start(SESSION);

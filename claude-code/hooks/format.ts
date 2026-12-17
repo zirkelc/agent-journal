@@ -235,13 +235,18 @@ export function entryOfText(text: string): Array<{ id: string; project: string; 
 
 const LIST_ROW = /^(\d{4}-\d{2}-\d{2}T\d{6}Z)\t[^\t]*\t([^\t]*)/;
 
+// The last line of a read that left entries out: the offset of the older ones, or the ids that did not fit.
+const READ_NOTE = /^(matches \d+ to \d+|not shown, as they do not fit)/;
+
 /**
  * A result of the journal tools as the transcript shows it: each entry as its
  * local day and summary, in place of a list row or a whole entry of a read.
  * The bodies of a read are left out, and any other line stays, with spaces
- * for its tabs.
+ * for its tabs. In the compact format of a read, each entry is its list row
+ * and then its body, up to the row of the next entry after a blank line, or
+ * up to the note on the entries that the read left out.
  */
-export function shortResult(text: string, timeZone?: string): string {
+export function shortResult(text: string, timeZone?: string, options: { isRead?: boolean } = {}): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const out: Array<string> = [];
   const dayOf = (instant: Date | undefined) =>
@@ -261,6 +266,10 @@ export function shortResult(text: string, timeZone?: string): string {
     const row = LIST_ROW.exec(line);
     out.push(row ? `${dayOf(instantOf(row[1]!))}  ${row[2]}` : line.replaceAll('\t', '  '));
     at += 1;
+    if (!row || !options.isRead) continue;
+    while (at < lines.length && !(lines[at - 1] === '' && LIST_ROW.test(lines[at]!)) && !READ_NOTE.test(lines[at]!)) {
+      at += 1;
+    }
   }
   return out.join('\n');
 }

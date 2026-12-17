@@ -1601,6 +1601,75 @@ describe('read with a period', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('2026-08-03T matches 2 entries:');
   });
+
+  test(`should print each entry as its list line and its body with --compact`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, TAGGED);
+
+    // Act
+    const shown = run(store, ['read', '2026-08-03', '--compact']);
+    const outside = run(store, ['read', '2026-08-05', '--compact']);
+
+    // Assert
+    expect(shown).toBe(
+      [
+        '2026-08-03T091500Z\tnebula\tReverted the cache key change.',
+        'The key included the turn number, so codex never hit the cache.',
+        '',
+        '2026-08-03T150000Z\tnebula\tTried a vhs tape for the demo.',
+        'Trust prompts broke the recording.',
+        '',
+      ].join('\n'),
+    );
+    expect(outside).toBe('2026-08-05T120000Z\t\tAnswered a question outside any repository.\nNo project here.\n');
+  });
+
+  test(`should keep the newest whole entries that fit --max-chars, and name the offset of the older ones`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, TAGGED);
+    const all = run(store, ['read', '2026-08', '--compact']).trimEnd().split('\n\n');
+    const newest = `${all.slice(2).join('\n\n')}\n`;
+    const oldest = `${all.slice(0, 2).join('\n\n')}\n`;
+    const room = String(Math.max(newest.length, oldest.length) + 1);
+
+    // Act
+    const first = output(store, ['read', '2026-08', '--compact', '--max-chars', room]);
+    const second = output(store, ['read', '2026-08', '--compact', '--max-chars', room, '--offset', '2']);
+
+    // Assert
+    expect(first.stdout).toBe(newest);
+    expect(first.stderr).toBe('matches 1 to 2, counted from the newest; --offset 2 for older ones\n');
+    expect(second.stdout).toBe(oldest);
+    expect(second.stderr).toBe('');
+  });
+
+  test(`should print the newest entry alone when it is longer than --max-chars`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, TAGGED);
+
+    // Act
+    const result = output(store, ['read', '2026-08-03', '--max-chars', '10']);
+
+    // Assert
+    expect(result.stdout).toBe(entryText(store, '2026-08-03T150000Z'));
+    expect(result.stderr).toBe('matches 1 to 1, counted from the newest; --offset 1 for older ones\n');
+  });
+
+  test(`should refuse a --max-chars that is not a number`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, TAGGED);
+
+    // Act
+    const result = fails(store, ['read', '2026-08-03', '--max-chars', 'lots']);
+
+    // Assert
+    expect(result.status).toBe(2);
+    expect(result.stderr).toBe('lots: --max-chars takes a number\n');
+  });
 });
 
 describe('list with several terms', () => {
@@ -2321,6 +2390,30 @@ describe('read with several ids', () => {
 
     // Assert
     expect(result.status).toBe(2);
+  });
+
+  test(`should print the ids in compact form, and stop before an entry that does not fit --max-chars`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, TAGGED);
+    const first = '2026-08-04T100000Z\tcheckout-api\tRecorded the README GIF.\nCodex asked for hook trust first.\n';
+
+    // Act
+    const result = output(store, [
+      'read',
+      '2026-08-04T100000Z',
+      '2026-08-03T091500Z',
+      '2026-08-03T150000Z',
+      '--compact',
+      '--max-chars',
+      String(first.length + 1),
+    ]);
+
+    // Assert
+    expect(result.stdout).toBe(first);
+    expect(result.stderr).toBe(
+      'not shown, as they do not fit in one answer: 2026-08-03T091500Z 2026-08-03T150000Z. Read them in another call\n',
+    );
   });
 });
 

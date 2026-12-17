@@ -182,6 +182,32 @@ describe('format', () => {
     expect(result).toBe(['2026-10-05  Export timed out.', '2026-10-07  A "quoted" word.'].join('\n'));
   });
 
+  test('a compact read result is shown as the local day and the summary of each entry, without the bodies, and keeps its note', () => {
+    // Arrange
+    const read = [
+      '2026-10-04T223000Z\tacme-dashboard\tExport timed out.',
+      'A body.',
+      '',
+      'More of the body.',
+      '',
+      '2026-10-07T142000Z\tacme-dashboard\tMoved it to a worker.',
+      'Another body.',
+      'matches 1 to 2, counted from the newest; call again with offset 2 for older ones',
+    ].join('\n');
+
+    // Act
+    const result = shortResult(read, 'Europe/Berlin', { isRead: true });
+
+    // Assert
+    expect(result).toBe(
+      [
+        '2026-10-05  Export timed out.',
+        '2026-10-07  Moved it to a worker.',
+        'matches 1 to 2, counted from the newest; call again with offset 2 for older ones',
+      ].join('\n'),
+    );
+  });
+
   test('a count of a list keeps its lines, with spaces for its tabs', () => {
     // Act
     const result = shortResult('2\tacme-dashboard\n1\tmy-awesome-lib\ntotal\t3', 'Europe/Berlin');

@@ -209,11 +209,11 @@ describe('the Codex MCP server', () => {
   });
 
   test.each([['2026-10'], ['2026-W40']])(
-    `should list the summaries of the period %s when its entries are larger than the output buffer of the CLI`,
+    `should give whole entries of the period %s and the offset of the rest, when its entries are larger than one result`,
     async (period) => {
       // Arrange
       const store = fixture();
-      const body = 'x'.repeat(100_000);
+      const body = 'x'.repeat(30_000);
       seed(
         store,
         Array.from({ length: 50 }, (_, index) => ({
@@ -229,8 +229,12 @@ describe('the Codex MCP server', () => {
 
       // Assert
       expect(result.isError).toBe(false);
-      expect(result.text).toContain('Their summaries follow; read the ones you need by id.');
-      expect(result.text).toContain('Entry 49.');
+      expect(result.text).toContain('summary: "Entry 49."');
+      expect(result.text).not.toContain('summary: "Entry 48."');
+      expect(result.text).toContain(body);
+      expect(result.text.split('\n').at(-1)).toBe(
+        'matches 1 to 1 of 50, counted from the newest. 49 older matches, back to 2026-10-01, are not in this result: call again with offset 1 before you answer about them.',
+      );
     },
   );
 

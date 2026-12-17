@@ -33,6 +33,7 @@ export {
   stringsOf,
   withNote,
   withOlder,
+  withOlderEntries,
   writeArgs,
   writtenIdOf,
 } from '../lib/tools.js';

@@ -125,7 +125,7 @@ The file names are UTC, so a glob such as `2026-10-*` selects UTC days. The CLI 
 ## `aj read`
 
 ```
-aj read latest | ID... | PERIOD [filters]
+aj read latest | ID... | PERIOD [filters] [--compact] [--max-chars N]
 ```
 
 Prints entries in full.
@@ -137,6 +137,11 @@ Prints entries in full.
 | `PERIOD` | every entry of a period, oldest first: any value that [`--date`](#filters) takes, such as `yesterday`, `last-week`, `2026-10` or `2026-W43`. It takes the [filters](#filters), and prints every entry of the period unless `--limit` is given |
 
 `read` needs one of these. With no argument it is a usage error, so that `aj read $(aj list csv | cut -f1)` prints nothing when nothing matched. Two entries are separated by one blank line. A prefix that matches several entries is an error, and `read` then lists those entries so that you can select one. When one of several IDs is not found, `read` prints nothing and exits with `1`. You can give a period or IDs, but not the two together, and IDs take no filters: an ID names its entry, so a filter could only hide it.
+
+| option          | description                                                                                                                                                                                                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--compact`     | print each entry as its [`list`](#aj-list) line (ID, project and summary, separated by tabs) and then its body, without the other fields of the frontmatter                                                                                                                 |
+| `--max-chars N` | print only the whole entries that fit in N characters. For a period these are the newest ones, and always at least one, with a last line on stderr that gives the `--offset` of the older ones. For IDs these are the first ones, and stderr names the IDs that did not fit |
 
 Examples:
 
@@ -258,7 +263,7 @@ Adds an entry. The file name and the `date` field come from the same clock readi
 | `--agent A`       | the agent and model, for example `claude/opus-5-5`                                                                                |
 | `--session-id ID` | the session the entry comes from                                                                                                  |
 
-The summary cannot contain a quote or a newline. The project, the agent and the session ID also cannot contain a colon or a tab. The entry also records the `branch` and the `commit` of `--cwd` when it is written, and the `host` and the `user` from the [configuration](../README.md#configuration). It leaves out the branch on a detached HEAD, the commit before the first commit, and both outside a repository or for an entry filed under another project with `--project`. When [Git sync](../README.md#git-sync) is on, `write` runs `aj sync` after it writes the entry.
+The summary cannot contain a quote or a newline, and it has at most 200 characters, the body at most 4000 (the `summary_limit` and `body_limit` settings). The project, the agent and the session ID also cannot contain a colon or a tab. The entry also records the `branch` and the `commit` of `--cwd` when it is written, and the `host` and the `user` from the [configuration](../README.md#configuration). It leaves out the branch on a detached HEAD, the commit before the first commit, and both outside a repository or for an entry filed under another project with `--project`. When [Git sync](../README.md#git-sync) is on, `write` runs `aj sync` after it writes the entry.
 
 Without the CLI, you must write the frontmatter yourself, with the same instant in the `date` field as in the file name. See [Format](../README.md#format).
 
@@ -290,7 +295,7 @@ Lists, reads and saves the recaps of a period. The `recap` skill of each agent u
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PERIOD`      | one day, week, month or year: `2026-10-22`, `2026-10-19..2026-10-25`, `2026-10` or `2026`, or a word: `today`, `yesterday`, `this-week`, `last-week`, `this-month`, `last-month`, `this-year` or `last-year`. A week is named by its first and its last day, seven days in all. The week words start it on the first day of the week of your locale, or of the country of the time zone. `2026-W43` is the ISO week, from its Monday. A word names the period that holds the day |
 | `--project P` | the recap of one project. `.` is the project of the current directory. Without it, the recap of all entries, also the entries without a project                                                                                                                                                                                                                                                                                                                                  |
-| `--summary S` | for `write`: the summary line, at most 200 characters, without a quote, a tab or a newline                                                                                                                                                                                                                                                                                                                                                                                       |
+| `--summary S` | for `write`: the summary line, at most 200 characters (the `summary_limit` setting), without a quote, a tab or a newline                                                                                                                                                                                                                                                                                                                                                         |
 | `--body B`    | for `write`: the body. Text piped into `write` is also the body                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 `list` with a period prints the lines `period`, `since`, `until`, `timezone` and `open` (`yes` while the period has not ended) as `key=value`, then a blank line, then one line for each scope, separated by tabs: the scope (`(all)` or a project), the number of entries, the state and the summary of the recap. The state is `missing`, `fresh`, or `stale` when the entries or the bounds of the period changed after the recap was saved. The scopes are all entries first, then each project with entries in the period, most entries first. Without a period, `list` prints the saved recaps, newest period first: the period, the scope and the summary.
@@ -323,7 +328,7 @@ aj config set KEY VALUE
 aj config unset KEY
 ```
 
-With no argument, `config` prints the settings that are in effect, as `key=value` lines, also the ones that have their default value. `set` writes a key into the config file, and `unset` removes it. The keys are `journal_dir`, `sync`, `host`, `user` and `timezone`, see [Configuration](../README.md#configuration).
+With no argument, `config` prints the settings that are in effect, as `key=value` lines, also the ones that have their default value. `set` writes a key into the config file, and `unset` removes it. The keys are `journal_dir`, `sync`, `host`, `user`, `timezone`, `summary_limit` and `body_limit`, see [Configuration](../README.md#configuration).
 
 Examples:
 

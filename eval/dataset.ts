@@ -37,8 +37,11 @@ export type Expect = {
    * the day of the run, and its project, or null for the recap of all entries.
    * In a recap case, `all` and `none` apply to the body of the recap. A
    * recap case without it must save no recap, and `all` applies to the answer.
+   * `parts` are the projects that the global recap is split into, each with
+   * regexes that the recap of the part must match: the session must also save
+   * a recap of each of them for the same period, and no other.
    */
-  recap?: { period: 'yesterday' | 'last-week'; project: string | null };
+  recap?: { period: 'yesterday' | 'last-week'; project: string | null; parts?: Record<string, Array<string>> };
 };
 
 export type Case = {

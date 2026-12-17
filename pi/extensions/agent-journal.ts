@@ -7,10 +7,15 @@ import {
   DEFAULT_LIMIT,
   fitList,
   isCut,
-  isPeriod,
   isToolsOn,
   MAX_LIMIT,
   MAX_OUTPUT,
+  CliError,
+  InputError,
+  type InputOf,
+  queryOf,
+  READ_TOOL,
+  readAnswer,
   RECAP_LIST_TOOL,
   RECAP_READ_TOOL,
   RECAP_WRITE_TOOL,
@@ -19,6 +24,7 @@ import {
   recapOf,
   recapReadAnswer,
   recapWriteAnswer,
+  stringsOf,
   type RunCli,
   summaryProblem,
   TOOL_PREFIXES,
@@ -372,97 +378,8 @@ export default function agentJournal(pi: ExtensionAPI) {
       },
     });
 
-    pi.registerTool({
-      name: TOOL_NAMES.READ,
-      label: 'Journal read',
-      description:
-        'Returns journal entries in full, frontmatter and body, separated by a blank line: the latest entry, entries by id, or every entry of a period, oldest first. A period too long for one result gives the summaries of its entries instead, to read by id.',
-      promptSnippet: 'Read journal entries in full, by id or by period',
-      parameters: Type.Object({
-        which: Type.Array(Type.String(), {
-          minItems: 1,
-          description:
-            'One of: ["latest"]; one or more entry ids, each whole or a prefix that matches one entry; or one local period: ["today"], ["yesterday"], ["last-week"], ["last-month"], ["2026"], ["2026-10"], ["2026-W43"] or ["2026-10-22"].',
-        }),
-        project: FILTERS.project,
-        branch: FILTERS.branch,
-        commit: FILTERS.commit,
-        cwd: FILTERS.cwd,
-        host: FILTERS.host,
-        user: FILTERS.user,
-        agent: FILTERS.agent,
-        limit: Type.Optional(
-          Type.Integer({
-            minimum: 1,
-            description:
-              'For a period: only the most recent entries, this many. Without it, a period gives all its entries.',
-          }),
-        ),
-        offset: Type.Optional(
-          Type.Integer({
-            minimum: 0,
-            description: 'For a period: skip this many of the most recent entries first, for the next page.',
-          }),
-        ),
-      }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
-      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-        const which = params.which.map((item) => item.trim());
-        const period = which.length === 1 && isPeriod(which[0]!) ? which[0]! : '';
-        /** Only a period takes the filters and a page: the CLI refuses them with anything else. */
-        const args = ['read', ...which];
-        if (period) {
-          args.push(...scopeArgs(params));
-          if (params.limit) args.push('--limit', String(params.limit));
-          if (params.offset) args.push('--offset', String(params.offset));
-        }
-        /**
-         * Exit 1 is an answer: nothing matches, or an id prefix matches several
-         * entries, whose ids the model needs to read the one it means.
-         */
-        const run = await runTool(args, ctx, [1]);
-        if (run.code === 1) return textResult(capped(run.stderr.trim() || 'No entries match.'));
-        const text = withNote(run.stdout, run.stderr);
-        if (text.length <= MAX_OUTPUT || !period) return textResult(capped(text));
-        /** Cut text would lose the last entries without a word, so a long period gives the summaries of the same page instead. */
-        const { project, branch, commit, cwd, host, user, agent, limit, offset } = params;
-        const list = await runTool(
-          [
-            'list',
-            ...filterArgs({
-              date: period,
-              project,
-              branch,
-              commit,
-              cwd,
-              host,
-              user,
-              agent,
-              limit: limit ?? MAX_LIMIT,
-              offset,
-            }),
-          ],
-          ctx,
-        );
-        const cut = fitList(list.stdout, list.stderr, offset) ?? withNote(list.stdout, list.stderr);
-        /** The same period counted by day, for the note on what the cap left out, as a list gives it. Without the count, the short note stays. */
-        const counted = isCut(cut)
-          ? await runTool(
-              ['list', ...filterArgs({ date: period, project, branch, commit, cwd, host, user, agent, by: 'date' })],
-              ctx,
-            ).catch(() => null)
-          : null;
-        const summaries = counted ? withOlder(cut, counted.stdout) : cut;
-        return textResult(
-          capped(
-            `The entries of ${period} are ${text.length} characters, more than one result holds. Their summaries follow; read the ones you need by id.\n${summaries}`,
-          ),
-        );
-      },
-    });
-
-    /** The recap tools run the CLI where the session works, so a project `.` is the current project. */
-    const recapRun =
+    // The read and recap tools run the CLI where the session works, so a project `.` is the current project.
+    const toolRun =
       (ctx: ExtensionContext): RunCli =>
       async (args) => {
         const run = await cli(args, ctx.cwd, READ_TIMEOUT_MS);
@@ -472,6 +389,24 @@ export default function agentJournal(pi: ExtensionAPI) {
       };
 
     pi.registerTool({
+      name: TOOL_NAMES.READ,
+      label: 'Journal read',
+      description: READ_TOOL.description,
+      promptSnippet: 'Read journal entries in full, by id or by period',
+      parameters: Type.Unsafe<InputOf<typeof READ_TOOL>>(READ_TOOL.inputSchema),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const which = stringsOf(params.which).map((item) => item.trim());
+        try {
+          return textResult(await readAnswer({ which, filters: queryOf(params), run: toolRun(ctx) }));
+        } catch (error) {
+          if (error instanceof InputError || error instanceof CliError) throw new Error(error.message);
+          throw error;
+        }
+      },
+    });
+
+    pi.registerTool({
       name: TOOL_NAMES.RECAP_LIST,
       label: 'Journal recap list',
       description: RECAP_LIST_TOOL.description,
@@ -479,7 +414,7 @@ export default function agentJournal(pi: ExtensionAPI) {
       parameters: Type.Unsafe<RecapInput>(RECAP_LIST_TOOL.inputSchema),
       annotations: { readOnlyHint: true, openWorldHint: false },
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-        return textResult(await recapListAnswer({ recap: recapOf(params), run: recapRun(ctx) }));
+        return textResult(await recapListAnswer({ recap: recapOf(params), run: toolRun(ctx) }));
       },
     });
 
@@ -491,7 +426,7 @@ export default function agentJournal(pi: ExtensionAPI) {
       parameters: Type.Unsafe<RecapInput>(RECAP_READ_TOOL.inputSchema),
       annotations: { readOnlyHint: true, openWorldHint: false },
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-        return textResult(await recapReadAnswer({ recap: recapOf(params), run: recapRun(ctx) }));
+        return textResult(await recapReadAnswer({ recap: recapOf(params), run: toolRun(ctx) }));
       },
     });
 
@@ -508,7 +443,7 @@ export default function agentJournal(pi: ExtensionAPI) {
       parameters: Type.Unsafe<RecapInput>(RECAP_WRITE_TOOL.inputSchema),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-        const text = await recapWriteAnswer({ recap: recapOf(params), run: recapRun(ctx) });
+        const text = await recapWriteAnswer({ recap: recapOf(params), run: toolRun(ctx) });
         /** The push runs in the background, so the turn does not wait for it. */
         void readConfig(ctx.cwd).then(({ isSyncOn }) => (isSyncOn ? sync(ctx.cwd) : undefined));
         return textResult(text);

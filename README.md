@@ -230,6 +230,12 @@ user=chris
 
 # timezone=<zone name>
 timezone=Europe/Berlin
+
+# summary_limit=<characters>
+summary_limit=200
+
+# body_limit=<characters>
+body_limit=4000
 ```
 
 If you have the [CLI](#cli) installed, you can change the config with `agent-journal config set <key> <value>`:
@@ -239,6 +245,8 @@ If you have the [CLI](#cli) installed, you can change the config with `agent-jou
 - `host`: the machine name each entry records. If not set, the local host name on macOS, else the host name without its domain. If set to empty (`host=`), entries record no host.
 - `user`: the account name each entry records. If not set, the login name. If set to empty (`user=`), entries record no user.
 - `timezone`: the time zone of the days that the filters and periods take, such as `Europe/Berlin`. If not set, the time zone of the machine. Set it on every machine that shares a journal, so that all of them agree on what "yesterday" is, also a server that runs in UTC. On a machine whose locale names no region, such as a server with the `C` locale, the country of the time zone also gives the first day of the week.
+- `summary_limit`: the longest summary that a write takes, in characters. Default: `200`.
+- `body_limit`: the longest body that a write takes, in characters. A longer text goes into a document in the project, which the body names. This keeps each entry short enough to read in full. Default: `4000`.
 
 > [!TIP]
 > With git sync, one journal can hold entries from several machines. `host` and `user` tell you where an entry was written, and so where you can resume its session. Set a stable name if the system's name changes or tells more than you want to share, for example `aj config set host macbook`. `aj config unset host` gives the system's name back.

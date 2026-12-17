@@ -221,6 +221,26 @@ describe('recap write', () => {
     expect(result.status).not.toBe(0);
     expect(existsSync(join(store.journalDir, 'recaps'))).toBe(false);
   });
+
+  test(`should take the summary limit from the config`, () => {
+    // Arrange
+    const store = fixture();
+    seed(store, ENTRIES);
+    configure(store, ['set', 'summary_limit', '20']);
+
+    // Act
+    const result = fails(
+      store,
+      ['recap', 'write', '2026-08-03..2026-08-09', '--summary', 'x'.repeat(21), '--no-sync'],
+      {
+        env: NOW,
+        stdin: 'Body.\n',
+      },
+    );
+
+    // Assert
+    expect(result.stderr).toBe('the summary is 21 characters, and the limit is 20\n');
+  });
 });
 
 describe('recap write and the Entries lines', () => {

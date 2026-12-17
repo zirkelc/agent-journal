@@ -111,7 +111,7 @@ Take `project`, `branch` and `commit` from the command, because the session can 
 Double-quote every value except `date`, so that the frontmatter parses as written. Inside the quotes, write each backslash twice (`\\`), because YAML reads a single one as the start of an escape.
 <!-- end -->
 
-The body is the detail the summary had to leave out: what was decided, what was rejected and why, what is still open. As long as the session earned, no longer. If the material is large, write it into the project as a proper document and keep the entry to its summary plus a pointer.
+The body is the detail the summary had to leave out: what was decided, what was rejected and why, what is still open. As long as the session earned, no longer. If the material is large, write it into the project as a proper document and keep the entry to its summary plus a pointer. The write refuses a body over 4000 characters, unless the user set another limit.
 
 Never record a secret, token, key or credential in an entry. The journal is a plain file and is often committed.
 

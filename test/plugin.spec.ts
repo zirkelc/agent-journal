@@ -355,13 +355,14 @@ describe.each(PLUGINS)('the recap skill of the $name plugin', (agent) => {
     expect(parsed).not.toThrow();
   });
 
-  test(`should have the name recap, and run in a fork only in Claude Code`, () => {
+  /** The skill starts the sub-agents itself, so it runs in the main session, which chooses their model and number. */
+  test(`should have the name recap, and run in the main session`, () => {
     // Arrange, Act
     const head = skill().split('\n---\n')[0]!;
 
     // Assert
     expect(head).toMatch(/^---\nname: recap\ndescription: .+/);
-    expect(head.includes('\ncontext: fork')).toBe(agent.dir === 'claude-code');
+    expect(head.includes('\ncontext:')).toBe(false);
   });
 });
 

@@ -321,7 +321,7 @@ describe('the tools', () => {
   });
 
   /** The CLI refuses these too, but it keeps a draft folder for each one, and a model that retries makes many. */
-  test.each([['x'.repeat(201)], ['Said "done".'], ['Two\nlines.']])(
+  test.each([['Said "done".'], ['Two\nlines.']])(
     `should refuse the summary %j before the CLI runs`,
     async (summary) => {
       // Arrange
@@ -787,7 +787,7 @@ describe('the tools', () => {
     expect([...answer.matchAll(/^summary: "(.+)"$/gm)].map((match) => match[1])).toEqual(['First.', 'Second.']);
   });
 
-  test(`should page back through a period with the offset that its note names`, async () => {
+  test(`should page back through a period with the offset that its note names, and say how many older entries are left and how far back`, async () => {
     // Arrange
     const store = fixture();
     seed(store, [
@@ -803,11 +803,13 @@ describe('the tools', () => {
 
     // Assert
     expect(summaries(newest)).toEqual(['Second.']);
-    expect(newest).toContain('call again with offset 1 for older ones');
+    expect(newest.split('\n').at(-1)).toBe(
+      'matches 1 to 1 of 2, counted from the newest. 1 older match, back to 2026-10-10, is not in this result: call again with offset 1 before you answer about it.',
+    );
     expect(summaries(older)).toEqual(['First.']);
   });
 
-  test(`should give the summaries of a period that is too long to read whole`, async () => {
+  test(`should read a period that is too long for one result in pages of whole entries`, async () => {
     // Arrange
     const store = fixture();
     /** 30 entries of 2,000 characters each, every half hour from 06:00 UTC on. */
@@ -821,19 +823,27 @@ describe('the tools', () => {
       stems.map((stem, index) => ({ stem, project: 'demo', summary: `Entry ${index}.`, body: 'x'.repeat(2_000) })),
     );
     const host = pi(store);
+    const summaries = (answer: string) => [...answer.matchAll(/^summary: "(.+)"$/gm)].map((match) => match[1]);
 
     // Act
-    const answer: string = await host.call(TOOL_NAMES.READ, { which: ['2026-10-10'], project: 'demo' });
+    const pages: Array<string> = [];
+    let offset = 0;
+    for (let call = 0; call < 5; call++) {
+      const answer: string = await host.call(TOOL_NAMES.READ, { which: ['2026-10-10'], project: 'demo', offset });
+      pages.push(answer);
+      const next = /call again with offset (\d+)/.exec(answer);
+      if (!next) break;
+      offset = Number(next[1]);
+    }
 
     // Assert
-    expect(answer.split('\n')[0]).toMatch(
-      /^The entries of 2026-10-10 are \d+ characters, more than one result holds\./,
-    );
-    expect(rows(answer).map((row) => row.summary)).toEqual(stems.map((_, index) => `Entry ${index}.`));
-    expect(answer).not.toContain('xxxx');
+    expect(pages.length).toBe(2);
+    expect(pages.every((page) => page.length <= MAX_OUTPUT)).toBe(true);
+    expect(pages.every((page) => page.split('x'.repeat(2_000)).length - 1 === summaries(page).length)).toBe(true);
+    expect([...summaries(pages[1]!), ...summaries(pages[0]!)]).toEqual(stems.map((_, index) => `Entry ${index}.`));
   });
 
-  test(`should give the summaries of the page that the call asked for, when that page is too long to read whole`, async () => {
+  test(`should keep whole entries of the page that the call asked for, and name the offset after them`, async () => {
     // Arrange
     const store = fixture();
     /** 30 entries of 5,000 characters each, every half hour from 06:00 UTC on, so 10 of them are too long already. */
@@ -847,38 +857,37 @@ describe('the tools', () => {
       stems.map((stem, index) => ({ stem, project: 'demo', summary: `Entry ${index}.`, body: 'x'.repeat(5_000) })),
     );
     const host = pi(store);
+    const summaries = (answer: string) => [...answer.matchAll(/^summary: "(.+)"$/gm)].map((match) => match[1]);
 
     // Act
     const answer: string = await host.call(TOOL_NAMES.READ, { which: ['2026-10-10'], limit: 10, offset: 10 });
 
     // Assert
-    /** Newest first, the offset skips entries 29 to 20, and the limit keeps 19 to 10. */
-    expect(rows(answer).map((row) => row.summary)).toEqual(
-      Array.from({ length: 10 }, (_, index) => `Entry ${10 + index}.`),
+    // Newest first, the offset skips entries 29 to 20, and of 19 to 10 the newest that fit stay.
+    const shown = summaries(answer);
+    const first = 20 - shown.length;
+    expect(shown).toEqual(Array.from({ length: shown.length }, (_, index) => `Entry ${first + index}.`));
+    expect(shown.length < 10).toBe(true);
+    expect(answer.split('\n').at(-1)).toBe(
+      `matches 11 to ${10 + shown.length} of 30, counted from the newest. ${20 - shown.length} older matches, back to 2026-10-10, are not in this result: call again with offset ${10 + shown.length} before you answer about them.`,
     );
   });
 
-  test(`should say how many older entries are left when the summaries of a long period are cut`, async () => {
+  test(`should give each entry as its list line and its body in the compact format`, async () => {
     // Arrange
     const store = fixture();
-    /** 250 entries in September, 10 a day from the 1st to the 25th, too long to read whole. */
-    const stems = Array.from(
-      { length: 250 },
-      (_, index) =>
-        `2026-09-${String(1 + Math.floor(index / 10)).padStart(2, '0')}T${String(8 + (index % 10)).padStart(2, '0')}0000Z`,
-    );
-    seed(
-      store,
-      stems.map((stem, index) => ({ stem, project: 'demo', summary: `Entry ${index}.`, body: 'x'.repeat(300) })),
-    );
+    seed(store, [
+      { stem: '2026-10-10T120000Z', project: 'demo', summary: 'First.', body: 'The first body.' },
+      { stem: '2026-10-11T120000Z', project: 'demo', summary: 'Second.', body: 'The second body.' },
+    ]);
     const host = pi(store);
 
     // Act
-    const answer: string = await host.call(TOOL_NAMES.READ, { which: ['2026-09'], limit: 250 });
+    const answer: string = await host.call(TOOL_NAMES.READ, { which: ['2026-10'], format: 'compact' });
 
     // Assert
-    expect(answer.split('\n').at(-1)).toBe(
-      'matches 1 to 200 of 250, counted from the newest. 50 older matches, back to 2026-09-01, are not in this result: call again with offset 200 before you answer about them.',
+    expect(answer).toBe(
+      '2026-10-10T120000Z\tdemo\tFirst.\nThe first body.\n\n2026-10-11T120000Z\tdemo\tSecond.\nThe second body.',
     );
   });
 
