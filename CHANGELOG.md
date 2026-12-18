@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/zirkelc/agent-journal/compare/v0.12.0...v0.13.0) (2026-12-18)
+
+
+### Features
+
+* read every entry of a recap in full, with recaps split into sub-agent parts ([13a578d](https://github.com/zirkelc/agent-journal/commit/13a578d646f71b7f1acdbeb5f0dc630fb032b5cd))
+
 ## [0.12.0](https://github.com/zirkelc/agent-journal/compare/v0.11.2...v0.12.0) (2026-12-15)
 
 
