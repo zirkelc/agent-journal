@@ -379,7 +379,7 @@ aj sync
 aj install [claude|codex] [--all] [--dry-run]
 ```
 
-With no agent named, `install` lists the agents it finds on this machine, with the command to wire up each one. When you name an agent, `install` runs that agent's own plugin commands for you. It writes nothing into the configuration of an agent. Without the CLI, run the commands from [Claude](../README.md#claude) and [Codex](../README.md#codex) yourself.
+With no agent named, `install` lists the agents it finds on this machine, with the command to wire up each one. When you name an agent, `install` runs that agent's own plugin commands for you. It writes nothing into the configuration of an agent. Without the CLI, run the commands from [Claude Code](../README.md#claude-code) and [Codex](../README.md#codex) yourself.
 
 | option      | description                                               |
 | ----------- | --------------------------------------------------------- |
