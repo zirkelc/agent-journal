@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/zirkelc/agent-journal/compare/v0.13.0...v0.13.1) (2026-12-18)
+
+
+### Documentation
+
+* rewrite the READMEs to one structure, with recall and recaps through the agent ([4902529](https://github.com/zirkelc/agent-journal/commit/4902529fe57a013d42a13b66832004d65ca658b9))
+
 ## [0.13.0](https://github.com/zirkelc/agent-journal/compare/v0.12.0...v0.13.0) (2026-12-18)
 
 
